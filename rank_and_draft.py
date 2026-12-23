@@ -172,7 +172,11 @@ def age_points(reg_date, weight, today):
     return next((round(weight * share) for limit, share in AGE_STEPS if days <= limit), 0)
 
 
-def score_row(r, cfg, today, use_custodian=True):
+def known_aum(r):
+    return (num(r.get("aum")) or 0) > 0
+
+
+def score_row(r, cfg, today, use_custodian=True, use_aum=True):
     """Return (parts: {factor: points}, max_points: {factor: weight}). Weights are the maximums."""
     w = cfg["weights"]
     parts = {}
@@ -183,16 +187,17 @@ def score_row(r, cfg, today, use_custodian=True):
     n = num(r.get("employees")) or 0
     parts["team_size"] = w["team_size"] if 1 <= n <= 3 else round(w["team_size"] * 0.6) if 4 <= n <= 5 else 0
     parts["breakaway"] = w["breakaway"] if truthy(r.get("breakaway")) else 0
-    aum = num(r.get("aum")) or 0
-    b = cfg["aum_band"]
-    if aum <= 0:
-        parts["aum_band"] = b["unknown_points"]
-    elif b["target_min"] <= aum <= b["target_max"]:
-        parts["aum_band"] = w["aum_band"]
-    elif b["target_min"] / b["near_factor"] <= aum <= b["target_max"] * b["near_factor"]:
-        parts["aum_band"] = round(w["aum_band"] * 0.47)
-    else:
-        parts["aum_band"] = 0
+    if use_aum:
+        aum = num(r.get("aum")) or 0
+        b = cfg["aum_band"]
+        if aum <= 0:
+            parts["aum_band"] = b["unknown_points"]
+        elif b["target_min"] <= aum <= b["target_max"]:
+            parts["aum_band"] = w["aum_band"]
+        elif b["target_min"] / b["near_factor"] <= aum <= b["target_max"] * b["near_factor"]:
+            parts["aum_band"] = round(w["aum_band"] * 0.47)
+        else:
+            parts["aum_band"] = 0
     if use_custodian:
         cust = (r.get("custodian") or "").lower()
         parts["custodian"] = w["custodian"] if any(c.lower() in cust for c in cfg["preferred_custodians"]) else 0
@@ -213,16 +218,22 @@ def reason(r, parts):
         "contactable": "website and founder name found",
     }
     prio = ["breakaway", "custodian", "aum_band", "contactable", "team_size", "firm_age"]   # tie-break: most specific first
-    top = sorted((k for k in parts if parts[k] > 0), key=lambda k: (-parts[k], prio.index(k)))[:2]
+    # Unknown AUM still earns partial points, but "AUM in target band" would be untrue for it.
+    shown = [k for k in parts if parts[k] > 0 and not (k == "aum_band" and not known_aum(r))]
+    top = sorted(shown, key=lambda k: (-parts[k], prio.index(k)))[:2]
     return "; ".join(bits[k] for k in top)
 
 
 def score(rows, cfg):
     today = date.today()
     use_cust = any(r.get("custodian") for r in rows)
+    # Most new firms report no AUM yet. If too few do, every firm gets the same "unknown" points, so AUM
+    # can't rank anyone: drop it like custodian and let the factors that differ decide.
+    min_share = cfg.get("aum_min_known_share", 0.5)
+    use_aum = bool(rows) and sum(known_aum(r) for r in rows) >= min_share * len(rows)
     scored = []
     for r in rows:
-        parts, maxes = score_row(r, cfg, today, use_cust)
+        parts, maxes = score_row(r, cfg, today, use_cust, use_aum)
         total = sum(parts.values()) * 100.0 / sum(maxes.values())   # renormalize if a factor was dropped
         r["score"] = round(total)
         r["why_they_fit"] = reason(r, parts)
@@ -233,6 +244,9 @@ def score(rows, cfg):
         r["rank"] = i
     if not use_cust:
         print("note: no custodian data found, custodian weight dropped and others rescaled to 100", file=sys.stderr)
+    if not use_aum:
+        print("note: AUM known for fewer than %d%% of firms, AUM weight dropped and others rescaled to 100"
+              % round(min_share * 100), file=sys.stderr)
     return scored
 
 

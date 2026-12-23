@@ -23,6 +23,7 @@
     "Altruist"
   ],
   "maybe_not_new_age_points": 15,
+  "aum_min_known_share": 0.5,
   "enrich_top_n": 60,
   "draft_top_n": 25,
   "llm_model": "claude-haiku-5-5"
