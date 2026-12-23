@@ -14,6 +14,7 @@ import os
 import re
 import statistics
 import sys
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -41,9 +42,19 @@ LARGE_BD = [
 
 RAW_FIELDS = [
     "crd", "name", "legal_name", "regulator", "reg_date", "reg_status", "employees", "adv_staff", "aum",
-    "plans", "manages_individuals", "phone", "city", "state", "website", "linkedin_url", "maybe_not_new",
+    "plans", "manages_individuals", "phone", "city", "state", "website", "linkedin_url", "socials", "maybe_not_new",
 ]
 PEOPLE_FIELDS = ["founder_name", "founder_designations", "people", "prior_firm", "prior_firm_end", "breakaway"]
+
+
+# Social profiles a firm lists among its Form ADV web addresses (Schedule D 1.I), matched on the host.
+SOCIAL_HOSTS = [
+    ("LinkedIn", ("linkedin.com",)), ("Facebook", ("facebook.com", "fb.com", "fb.me")), ("X", ("x.com", "twitter.com")),
+    ("Instagram", ("instagram.com",)), ("YouTube", ("youtube.com", "youtu.be")), ("TikTok", ("tiktok.com",)),
+    ("Threads", ("threads.net", "threads.com")), ("Bluesky", ("bsky.app",)), ("Pinterest", ("pinterest.com",)),
+    ("Reddit", ("reddit.com",)), ("Medium", ("medium.com",)), ("Substack", ("substack.com",)), ("Vimeo", ("vimeo.com",)),
+    ("Spotify", ("spotify.com",)), ("Apple Podcasts", ("podcasts.apple.com",)),
+]
 
 
 # ----------------------------------------------------------------------------- download
@@ -126,6 +137,40 @@ def open_xml(path):
     return open(path, "rb")
 
 
+def split_url(url):
+    try:
+        return urllib.parse.urlsplit(url if "//" in url else "//" + url)
+    except ValueError:
+        return urllib.parse.urlsplit("")
+
+
+def url_host(url):
+    host = split_url(url).hostname or ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def social_platform(url):
+    """Platform label for a social profile URL, else ''. Matches the host, so box.com is not x.com."""
+    host = url_host(url)
+    return next((label for label, ds in SOCIAL_HOSTS if any(host == d or host.endswith("." + d) for d in ds)), "")
+
+
+def socials_field(sites):
+    """'Label: url; Label: url' for every social profile the firm filed, in filed order, duplicates dropped.
+    Some firms pack several addresses into one entry, so each entry is split on spaces, commas and semicolons.
+    A bare platform home page (linkedin.com with no path) is skipped."""
+    seen, out = set(), []
+    for s in sites:
+        for u in re.split(r"[\s;,]+", s):
+            label = social_platform(u)
+            host, path = url_host(u), split_url(u).path.strip("/")
+            key = (host, path.lower())
+            if label and (path or host.count(".") > 1) and key not in seen:
+                seen.add(key)
+                out.append("%s: %s" % (label, u))
+    return "; ".join(out)
+
+
 def firm_common(firm):
     """Fields shared by the SEC and state firm records."""
     info = firm.find("Info")
@@ -155,7 +200,7 @@ def firm_common(firm):
         "legal_name": (info.get("LegalNm") or "").strip(),
         "employees": emp, "adv_staff": adv, "aum": aum,
         "plans": plans, "manages_individuals": mgmt,
-        "website": own[0] if own else "", "linkedin_url": linkedin,
+        "website": own[0] if own else "", "linkedin_url": linkedin, "socials": socials_field(sites),
     }
 
 

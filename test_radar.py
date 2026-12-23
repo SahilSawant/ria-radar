@@ -7,7 +7,8 @@ import app as A
 
 SEC = """<Firm><Info FirmCrdNb="9" BusNm="NEW CO" LegalNm="NEW CO LLC"/><MainAddr City="AUSTIN" State="TX" PhNb="1"/>
 <Rgstn FirmType="Registered" St="APPROVED" Dt="2026-12-10"/><FormInfo><Part1A>
-<Item1><WebAddrs><WebAddr>https://newco.com</WebAddr><WebAddr>https://linkedin.com/in/x</WebAddr></WebAddrs></Item1>
+<Item1><WebAddrs><WebAddr>https://newco.com</WebAddr><WebAddr>https://linkedin.com/in/x</WebAddr>
+<WebAddr>https://x.com/newco; https://www.facebook.com/newco</WebAddr><WebAddr>https://box.com/newco</WebAddr></WebAddrs></Item1>
 <Item5A TtlEmp="2"/><Item5B Q5B1="1"/><Item5F Q5F2C="0"/><Item5G Q5G1="Y" Q5G2="N"/></Part1A></FormInfo></Firm>"""
 STATE = """<Firm><Info FirmCrdNb="8" BusNm="ST CO"/><MainAddr PhNb="2"/><StateRgstn><Rgltrs>
 <Rgltr Cd="VA" St="APPROVED" Dt="2026-12-01"/><Rgltr Cd="MD" St="APPROVED" Dt="2026-12-05"/></Rgltrs></StateRgstn>
@@ -22,6 +23,15 @@ class Fetch(unittest.TestCase):
         r = F.parse_firm(ET.fromstring(SEC), "sec", self.since)
         self.assertEqual((r["crd"], r["regulator"], r["employees"], r["plans"]), ("9", "SEC", 2, True))
         self.assertEqual((r["website"], r["linkedin_url"]), ("https://newco.com", "https://linkedin.com/in/x"))
+
+    def test_socials_keep_every_profile_by_platform(self):
+        r = F.parse_firm(ET.fromstring(SEC), "sec", self.since)
+        self.assertEqual(r["socials"], "LinkedIn: https://linkedin.com/in/x; X: https://x.com/newco; Facebook: https://www.facebook.com/newco")
+        got = [F.social_platform(u) for u in ("https://box.com/a", "x.com/a", "https://mobile.twitter.com/a", "https://notx.com/a",
+                                              "https://jo.substack.com", "https://podcasts.apple.com/us/a", "https://apple.com/a", "http://[bad")]
+        self.assertEqual(got, ["", "X", "X", "", "Substack", "Apple Podcasts", "", ""])
+        self.assertEqual(F.socials_field(["https://www.linkedin.com", "http://youtube.com/@a", "https://www.youtube.com/@a/"]),
+                         "YouTube: http://youtube.com/@a")   # bare home page skipped, same profile once
 
     def test_old_sec_firm_dropped(self):
         self.assertIsNone(F.parse_firm(ET.fromstring(SEC.replace("2026-12-10", "2020-01-01")), "sec", self.since))
@@ -165,6 +175,18 @@ class Rerun(unittest.TestCase):
         self.assertEqual((a["draft_subject"], a["draft_body"]), ("My subject", "My body"))
         self.assertEqual(b["status"], "contacted")
         self.assertEqual(b["draft_subject"], rows[1]["draft_subject"])   # unedited draft is regenerated
+
+    def test_socials_reach_the_ui_data(self):
+        d = tempfile.mkdtemp()
+        cand = [dict(Score.base, crd="1", name="F LLC", regulator="SEC", city="", state="TX", phone="", linkedin_url="",
+                     prior_firm="", prior_firm_end="", socials="X: https://x.com/f")]
+        R.write_csv(os.path.join(d, "02_candidates.csv"), cand, list(cand[0]))
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}), mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            R.main(["--out-dir", d, "--no-web"])
+        for n in ("03_enriched.csv", "04_scored.csv", "05_ranked_with_drafts.csv"):
+            self.assertEqual(R.read_csv(os.path.join(d, n))[0]["socials"], "X: https://x.com/f", n)
+        with mock.patch.object(A, "OUT", d):
+            self.assertIn(b'"socials": "X: https://x.com/f"', A.view_list())
 
 
 class App(unittest.TestCase):
