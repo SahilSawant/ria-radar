@@ -504,6 +504,11 @@ class H(BaseHTTPRequestHandler):
             self.send(b"not found", 404, "text/plain")
 
     def do_POST(self):
+        # Any page the person visits could post here; browsers always send Origin on cross-site POSTs.
+        port = self.server.server_address[1]
+        if self.headers.get("Origin") not in (None, "http://127.0.0.1:%d" % port, "http://localhost:%d" % port):
+            self.send(b"cross-origin request refused", 403, "text/plain")
+            return
         n = int(self.headers.get("Content-Length") or 0)
         f = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode(), keep_blank_values=True).items()}
         p = urlparse(self.path).path

@@ -206,6 +206,13 @@ class App(unittest.TestCase):
         self.assertEqual((c["sender_name"], c["pravar_one_liner"], c["preferred_custodians"]), (sender, "", []))
 
 
+    def test_cross_origin_post_refused(self):
+        with mock.patch.object(A, "run_job", lambda n, c: True):
+            own = "http://localhost:%d" % self.srv.server_address[1]
+            for origin, code in (("http://evil.example", 403), ("null", 403), (own + "0", 403), (own, 200), (None, 200)):
+                self.assertEqual(self.post("/start", {"job": "rank_fast"}, {"Origin": origin} if origin else {})[0], code, origin)
+
+
 def score_rows(rows):
     for r in rows:
         r.setdefault("prior_firm", ""), r.setdefault("prior_firm_end", "")
