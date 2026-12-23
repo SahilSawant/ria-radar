@@ -6,7 +6,8 @@
 
 Without an API key: custodian/niche come from keyword matching and drafts come from a fixed template
 that only states facts present in the data. With a key, Claude extracts site fields and writes drafts.
-Email is never scraped or guessed: email / email_source stay blank for you to fill by hand.
+Emails are never guessed. We only record an address the firm itself publishes on its own website
+(with the page it was found on); otherwise email / email_source stay blank for you to fill by hand.
 """
 import argparse
 import csv
@@ -102,6 +103,52 @@ def site_text(website):
     return " ".join(c for c in chunks if c)[:12000]
 
 
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+GENERIC = {"info", "contact", "hello", "office", "admin", "support", "service", "services", "team", "inquiries", "enquiries", "sales", "mail", "help"}
+BAD_TLD = {"png", "jpg", "jpeg", "gif", "svg", "webp", "css", "js"}
+
+
+def fetch_html(url, timeout=5, limit=300_000):
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; pravar-radar)"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if "html" not in (resp.headers.get("Content-Type") or "html"):
+                return ""
+            return resp.read(limit).decode("utf-8", "ignore")
+    except Exception:
+        return ""
+
+
+def find_emails(website, founder_name=""):
+    """Addresses the firm publishes on its own site: [(email, page_url, kind)], best first.
+    kind: 'named' (matches the founder), 'personal', or 'generic' (info@ etc). Never guessed."""
+    if not website:
+        return []
+    base = website if re.match(r"https?://", website, re.I) else "http://" + website
+    host = urllib.parse.urlparse(base).netloc.lower().removeprefix("www.")
+    parts = [p.lower() for p in re.findall(r"[A-Za-z]+", founder_name or "") if len(p) > 1]
+    seen, out = set(), []
+    for path in ("", "/contact", "/contact-us", "/about", "/about-us", "/team", "/our-team"):
+        url = urllib.parse.urljoin(base, path)
+        page = fetch_html(url)
+        if not page:
+            continue
+        txt = html.unescape(urllib.parse.unquote(page))
+        for e in EMAIL_RE.findall(txt):
+            e = e.lower().strip(".")
+            dom = e.split("@")[1]
+            if e in seen or dom.rsplit(".", 1)[-1] in BAD_TLD:
+                continue
+            seen.add(e)
+            local = e.split("@")[0]
+            kind = "generic" if local in GENERIC else ("named" if any(p in local or (len(local) >= 3 and p.startswith(local.split(".")[0])) for p in parts) else "personal")
+            if not (dom == host or dom.endswith("." + host) or host.endswith("." + dom)) and kind != "named":
+                continue  # an address on someone else's domain (a vendor, a footer) is not the firm's
+            out.append((e, url, kind))
+    order = {"named": 0, "personal": 1, "generic": 2}
+    return sorted(out, key=lambda t: order[t[2]])
+
+
 def claude(prompt, cfg, max_tokens=700):
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
@@ -144,11 +191,14 @@ def enrich(rows, cfg, use_web):
     ranked = sorted(rows, key=prescore, reverse=True)
     top = {r["crd"] for r in ranked[: cfg["enrich_top_n"]]}
     for r in rows:
-        r.update(custodian="", niche="", tech="", enriched=False, email="", email_source="")
+        r.update(custodian="", niche="", tech="", enriched=False, email="", email_source="", email_kind="")
         q = urllib.parse.quote_plus("%s %s" % (r.get("founder_name") or "", r["name"]))
         r["linkedin_search"] = r.get("linkedin_url") or ("https://www.linkedin.com/search/results/people/?keywords=" + q)
         if not (use_web and r["crd"] in top and r.get("website")):
             continue
+        found = find_emails(r["website"], r.get("founder_name", ""))
+        if found:
+            r["email"], r["email_source"], r["email_kind"] = found[0]
         text = site_text(r["website"])
         if not text:
             continue
@@ -314,7 +364,9 @@ def carry_over(rows, prev):
         p = old.get(r["crd"])
         if not p:
             continue
-        r.update({k: p.get(k, "") for k in ("email", "email_source", "status")})
+        r["status"] = p.get("status", "")
+        if p.get("email"):  # never overwrite an address with a blank one
+            r.update({k: p.get(k, "") for k in ("email", "email_source", "email_kind")})
         if truthy(p.get("draft_edited")):
             r.update(draft_subject=p.get("draft_subject", ""), draft_body=p.get("draft_body", ""), draft_edited=True)
     return rows
@@ -322,7 +374,7 @@ def carry_over(rows, prev):
 
 # ----------------------------------------------------------------------------- output
 OUT_FIELDS = ["rank", "name", "crd", "city", "state", "reg_date", "regulator", "employees", "aum", "founder_name",
-              "linkedin_search", "phone", "website", "email", "email_source", "custodian", "score", "why_they_fit",
+              "linkedin_search", "phone", "website", "email", "email_source", "email_kind", "custodian", "score", "why_they_fit",
               "draft_subject", "draft_body", "breakaway", "prior_firm", "maybe_not_new", "score_parts", "niche",
               "status", "draft_edited"]
 

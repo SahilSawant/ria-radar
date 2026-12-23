@@ -185,13 +185,13 @@ kbd{font:500 12px/16px 'Geist',sans-serif;color:var(--faint);background:var(--su
 .tab em{font-style:normal;font-size:13px;color:var(--faint)}
 /* list rows (CpListRow) */
 .list{display:flex;flex-direction:column;gap:2px}
-.lrow{display:grid;grid-template-columns:32px minmax(0,1fr) 112px 150px 116px 16px;column-gap:12px;align-items:center;height:52px;margin:0 -12px;padding:0 12px;border-radius:8px;cursor:pointer;background:transparent}
+.lrow{display:grid;grid-template-columns:32px minmax(0,1fr) 220px 150px 116px 16px;column-gap:12px;align-items:center;height:52px;margin:0 -12px;padding:0 12px;border-radius:8px;cursor:pointer;background:transparent}
 .lrow:hover,.lrow:focus-visible{background:var(--card);box-shadow:var(--ring)}
 .lrow[aria-selected=true]{background:var(--card);box-shadow:var(--ring)}
 .lrow .rk{color:var(--faint)}
 .lrow .nm{min-width:0}.lrow .nm b{display:block;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lrow .nm span{display:block;font-size:13px;line-height:16px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lrow .sg{display:flex;gap:8px;align-items:center;color:var(--icon)}
+.lrow .sg{display:flex;gap:6px;align-items:center;color:var(--icon)}
 .lrow .sg .ok{color:var(--accentText)}.lrow .sg .wn{color:var(--warning)}
 .lrow .sc{display:flex;align-items:center;gap:10px;font-weight:500;color:var(--muted)}
 .lrow .sc span{width:24px;text-align:right}
@@ -328,7 +328,7 @@ const stat={contacted:['done','Contacted'],skip:['off','Skipped']};
 function view(){return rows.filter(r=>flt[f](r)&&(!q||(r.name+' '+r.founder_name+' '+r.city+' '+r.state).toLowerCase().includes(q)))}
 function render(first){const v=view();
  $('rows').innerHTML=v.length?v.map((r,n)=>{const i=rows.indexOf(r),loc=[r.city,r.state].filter(Boolean).join(', '),s=stat[r.status]||['new','New'];
-  const sg=(r.breakaway==='True'?`<span class="ok" title="Breakaway">${ic('swap')}</span>`:'')+`<span class="chip">${(r.regulator||'').startsWith('STATE')?'State':'SEC'}</span>`+(r.maybe_not_new==='True'?`<span class="wn" title="CRD looks older">${ic('clock')}</span>`:'');
+  const isS=(r.regulator||'').startsWith('STATE'),sg=(r.breakaway==='True'?'<span class="chip ok">Breakaway</span>':'')+`<span class="chip" title="${isS?'Registered with a state regulator':'Registered with the SEC'}">${isS?'State':'SEC'}</span>`+(r.maybe_not_new==='True'?'<span class="chip warn" title="CRD number looks older than the registration date">Older</span>':'');
   return `<div class="lrow" role="button" tabindex="0" data-i="${i}" aria-selected="${i===sel}" style="--d:${first?Math.min(n,14)*18:0}ms"><span class="rk">${esc(r.rank)}</span>
   <div class="nm"><b>${esc(r.name)}</b><span>${esc([loc,r.founder_name].filter(Boolean).join(' · ')||'—')}</span></div><div class="sg">${sg}</div>
   <div class="sc"><span>${esc(r.score)}</span><span class="meter"><i data-w="${Math.min(100,+r.score||0)}"></i></span></div>
@@ -339,14 +339,14 @@ function parts(r){let p={};try{p=JSON.parse(r.score_parts||'{}')}catch(e){}retur
 function open_(i){sel=i;history.replaceState(null,'','#'+rows[i].crd);const r=rows[i],loc=[r.city,r.state].filter(Boolean).join(', '),p=parts(r),w=D.weights,site=safeUrl(r.website),li=safeUrl(r.linkedin_search);
  const fact=(n,v)=>`<div class="fact${v?'':' mut'}" title="${n}">${ic(n==='user'?'user':n)}<span>${esc(v||'—')}</span></div>`;
  $('dlg').innerHTML=`<div class="dh"><div style="min-width:0;flex:1"><h2>${esc(r.name)}</h2>
-  <div class="chips">${r.breakaway==='True'?`<span class="chip ok">${ic('swap',14)}${esc(r.prior_firm||'Large BD')}</span>`:''}<span class="chip">${esc((r.regulator||'').replace(/^STATE[-:]/,''))}</span>${r.maybe_not_new==='True'?`<span class="chip warn">${ic('clock',14)}CRD older</span>`:''}</div></div>
+  <div class="chips">${r.breakaway==='True'?`<span class="chip ok">Breakaway · ${esc(r.prior_firm||'large BD')}</span>`:''}<span class="chip">${esc((r.regulator||'').replace(/^STATE[-:]/,''))}</span>${r.maybe_not_new==='True'?`<span class="chip warn">Older</span>`:''}</div></div>
   <div class="fig big" title="Fit score"><span id="bign">0</span><small>Rank ${esc(r.rank)}</small></div><button class="btn ghost ico" id="x" aria-label="Close">${ic('x')}</button></div>
  <div class="facts">${fact('user',r.founder_name)}${fact('phone',r.phone)}${fact('pin',loc)}${fact('cal',r.reg_date)}${fact('people',r.employees?r.employees+' staff':'')}${fact('coin',+r.aum>0?'$'+(+r.aum).toLocaleString():'')}</div>
  <div class="row" style="margin-top:8px">${site?`<a class="btn sm" href="${esc(site)}" target=_blank rel=noopener>${ic('globe')}Website</a>`:''}${li?`<a class="btn sm" href="${esc(li)}" target=_blank rel=noopener>${ic('link')}LinkedIn</a>`:''}</div>
  ${Object.keys(p).length?'<div class="parts">'+FACT.map(([k,n])=>p[k]==null?'':`<div class="part">${n}<span class="meter"><i data-w="${Math.round(100*p[k]/(w[k]||1))}"></i></span><em>${p[k]}/${w[k]}</em></div>`).join('')+'</div>':''}
  <form id="df" class="stack" style="margin-top:24px"><div class="field"><label for="su">Subject</label><input id="su" name="subject" value="${esc(r.draft_subject)}"></div>
  <div class="field"><label for="bo">Email</label><textarea id="bo" name="body" placeholder="${r.draft_body?'':'No draft outside the top '+D.draftN}">${esc(r.draft_body)}</textarea></div>
- <div class="g2"><div class="field"><label for="em">To</label><input id="em" name="email" value="${esc(r.email)}" placeholder="name@firm.com"></div>
+ <div class="g2"><div class="field"><label for="em">To</label><div class="row" style="gap:8px"><input id="em" name="email" value="${esc(r.email)}" placeholder="name@firm.com"><button type="button" class="btn ico" id="fe" title="Find on the firm's site" aria-label="Find email on the firm's site">${ic('search')}</button></div><div class="chips" id="fr" style="margin-top:0"></div></div>
  <div class="field"><label for="es">Found at</label><input id="es" name="email_source" value="${esc(r.email_source)}" placeholder="https://…/contact"></div></div>
  <div class="g2"><div class="field"><label for="st">Status</label><span class="sel"><select id="st" name="status"><option value="new">New</option><option value="contacted">Contacted</option><option value="skip">Skip</option></select>${ic('down')}</span></div></div>
  <div class="note">${ic('info',14)}Verify facts. Add postal address and opt-out before sending.</div>
@@ -354,6 +354,10 @@ function open_(i){sel=i;history.replaceState(null,'','#'+rows[i].crd);const r=ro
  $('st').value=r.status||'new';$('x').onclick=close_;
  $('df').onsubmit=async e=>{e.preventDefault();const fd=new URLSearchParams(new FormData($('df')));fd.set('crd',r.crd);
   const res=await fetch('/save',{method:'POST',body:fd});if(res.ok){for(const [k,v] of fd)r[k]=v;r.draft_subject=fd.get('subject');r.draft_body=fd.get('body');tabs();render();toast('Saved')}else toast('Save failed')};
+ $('fe').onclick=async()=>{const b=$('fe');b.disabled=true;try{const j=await (await fetch('/find_email',{method:'POST',body:new URLSearchParams({crd:r.crd})})).json();
+  $('fr').innerHTML=j.found&&j.found.length?j.found.map(x=>`<button type="button" class="chip ${x.kind==='generic'?'':'ok'}" data-e="${esc(x.email)}" data-s="${esc(x.source)}" title="${esc(x.source)}">${esc(x.email)}</button>`).join(''):`<span class="note">${j.site?'None published on their site':'No website on file'}</span>`;
+  }catch(e){toast('Lookup failed')}b.disabled=false};
+ $('fr').onclick=e=>{const c=e.target.closest('[data-e]');if(c){$('em').value=c.dataset.e;$('es').value=c.dataset.s}};
  $('copy').onclick=async()=>{const x=$('df');try{await navigator.clipboard.writeText('Subject: '+x.subject.value+'\n\n'+x.body.value);toast('Copied')}catch(e){toast('Copy blocked')}};
  $('dlg').scrollTop=0;$('dlg').classList.add('on');$('scrim').classList.add('on');countUp($('bign'),+r.score||0);fillMeters($('dlg'));render();setTimeout(()=>$('su').focus({preventScroll:true}),60)}
 function close_(){if(sel<0)return;const i=sel;sel=-1;history.replaceState(null,'',location.pathname);$('dlg').classList.remove('on');$('scrim').classList.remove('on');render();const el=document.querySelector(`.lrow[data-i="${i}"]`);if(el)el.focus()}
@@ -524,6 +528,15 @@ class H(BaseHTTPRequestHandler):
             cmds = {"fetch": [fetch], "rank_fast": [fast], "rank_web": [web], "all_fast": [fetch, fast]}.get(f.get("job"))
             ok = bool(cmds) and run_job(f["job"], cmds)
             self.send(jdump({} if ok else {"error": "Already running" if cmds else "Unknown job"}).encode(), 200 if ok else 409, "application/json")
+        elif p == "/find_email":
+            import rank_and_draft as rd
+            row = next((r for r in read_csv("05_ranked_with_drafts.csv") if r["crd"] == f.get("crd")), None)
+            if not row:
+                self.send(b"{}", 404, "application/json")
+                return
+            found = rd.find_emails(row.get("website", ""), row.get("founder_name", ""))
+            self.send(jdump({"found": [{"email": e, "source": u, "kind": k} for e, u, k in found[:6]],
+                             "site": bool(row.get("website"))}).encode(), 200, "application/json")
         elif p == "/save":
             rs, hit = read_csv("05_ranked_with_drafts.csv"), False
             for r in rs:

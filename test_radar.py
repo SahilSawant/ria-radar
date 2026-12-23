@@ -244,3 +244,15 @@ def score_rows(rows):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FindEmailsTest(unittest.TestCase):
+    def test_only_published_addresses_on_the_firms_own_domain(self):
+        import rank_and_draft as m
+        pages = {"http://acme.com": '<a href="mailto:jo.smith@acme.com">x</a> info@acme.com cdn@vendor.io logo@2x.png'}
+        orig, m.fetch_html = m.fetch_html, lambda u, **k: pages.get(u, "")
+        try:
+            got = m.find_emails("acme.com", "Josephine Smith")
+        finally:
+            m.fetch_html = orig
+        self.assertEqual([(e, k) for e, _, k in got], [("jo.smith@acme.com", "named"), ("info@acme.com", "generic")])
