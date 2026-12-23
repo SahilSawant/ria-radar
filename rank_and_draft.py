@@ -293,10 +293,24 @@ def draft(rows, cfg):
     return rows
 
 
+def carry_over(rows, prev):
+    """Keep what a person typed in the UI (email, status, edited drafts) from the previous 05, by CRD."""
+    old = {r["crd"]: r for r in prev}
+    for r in rows:
+        p = old.get(r["crd"])
+        if not p:
+            continue
+        r.update({k: p.get(k, "") for k in ("email", "email_source", "status")})
+        if truthy(p.get("draft_edited")):
+            r.update(draft_subject=p.get("draft_subject", ""), draft_body=p.get("draft_body", ""), draft_edited=True)
+    return rows
+
+
 # ----------------------------------------------------------------------------- output
 OUT_FIELDS = ["rank", "name", "crd", "city", "state", "reg_date", "regulator", "employees", "aum", "founder_name",
               "linkedin_search", "phone", "website", "email", "email_source", "custodian", "score", "why_they_fit",
-              "draft_subject", "draft_body", "breakaway", "prior_firm", "maybe_not_new", "score_parts", "niche"]
+              "draft_subject", "draft_body", "breakaway", "prior_firm", "maybe_not_new", "score_parts", "niche",
+              "status", "draft_edited"]
 
 
 def render_html(rows, cfg):
@@ -339,7 +353,9 @@ def main(argv=None):
     rows = score(rows, cfg)
     write_csv(os.path.join(a.out_dir, "04_scored.csv"), rows, list(rows[0].keys()) if rows else [])
     rows = draft(rows, cfg)
-    write_csv(os.path.join(a.out_dir, "05_ranked_with_drafts.csv"), rows, OUT_FIELDS)
+    out5 = os.path.join(a.out_dir, "05_ranked_with_drafts.csv")
+    rows = carry_over(rows, read_csv(out5) if os.path.exists(out5) else [])
+    write_csv(out5, rows, OUT_FIELDS)
     with open(os.path.join(a.out_dir, "report.html"), "w", encoding="utf-8") as f:
         f.write(render_html(rows, cfg))
     print("05: %d drafts. Open %s" % (sum(1 for r in rows if r["draft_body"]), os.path.join(a.out_dir, "report.html")))

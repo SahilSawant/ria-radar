@@ -110,6 +110,30 @@ class Score(unittest.TestCase):
         self.assertIn("X Capital LLC", b)
 
 
+class Rerun(unittest.TestCase):
+    def test_rank_rerun_keeps_manual_work(self):
+        d = tempfile.mkdtemp()
+        cand = [dict(Score.base, crd=c, name="F%s LLC" % c, regulator="SEC", city="", state="TX", phone="", linkedin_url="",
+                     prior_firm="", prior_firm_end="") for c in ("1", "2")]
+        R.write_csv(os.path.join(d, "02_candidates.csv"), cand, list(cand[0]))
+        rank = lambda: R.main(["--out-dir", d, "--no-web"])
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}), mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            rank()
+            p5 = os.path.join(d, "05_ranked_with_drafts.csv")
+            rows = R.read_csv(p5)
+            for r in rows:
+                r.update(email="a@" + r["crd"], email_source="src", status="contacted")
+            rows[0].update(draft_subject="My subject", draft_body="My body", draft_edited="True")
+            R.write_csv(p5, rows, list(rows[0]))
+            rank()
+        new = {r["crd"]: r for r in R.read_csv(p5)}
+        a, b = new[rows[0]["crd"]], new[rows[1]["crd"]]
+        self.assertEqual((a["email"], a["email_source"], a["status"]), ("a@" + a["crd"], "src", "contacted"))
+        self.assertEqual((a["draft_subject"], a["draft_body"]), ("My subject", "My body"))
+        self.assertEqual(b["status"], "contacted")
+        self.assertEqual(b["draft_subject"], rows[1]["draft_subject"])   # unedited draft is regenerated
+
+
 def score_rows(rows):
     for r in rows:
         r.setdefault("prior_firm", ""), r.setdefault("prior_firm_end", "")

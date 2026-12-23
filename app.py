@@ -506,6 +506,9 @@ class H(BaseHTTPRequestHandler):
                     for k, col in (("subject", "draft_subject"), ("body", "draft_body"), ("email", "email"),
                                    ("email_source", "email_source"), ("status", "status")):
                         if k in f:
+                            # rank_and_draft keeps an edited draft on re-runs. Forms send textarea newlines as \r\n.
+                            if col.startswith("draft_") and f[k].replace("\r\n", "\n") != r.get(col, "").replace("\r\n", "\n"):
+                                r["draft_edited"] = "True"
                             r[col] = f[k]
             if hit:
                 save_rows(rs)

@@ -27,7 +27,7 @@ Each step writes a CSV to `data/out/`, so you can stop or demo from any step.
 4. **Score** -> `04_scored.csv`
    Rubric out of 100, weights in `config.json`: firm age 25, team size 20, breakaway 20, AUM band 15, custodian 10, contactable (website + founder name) 10. Unknown AUM gets partial credit. If no firm has custodian data, that factor is dropped and the rest are rescaled to 100. The one-line reason is the top two scoring factors.
 5. **Draft** -> `05_ranked_with_drafts.csv`, `report.html`
-   For the top 25, writes a plain-text email under 90 words: one true observation, one line on Pravar (`pravar_one_liner`), a 20-minute call ask. The prompt tells the model to use only the supplied facts.
+   For the top 25, writes a plain-text email under 90 words: one true observation, one line on Pravar (`pravar_one_liner`), a 20-minute call ask. The prompt tells the model to use only the supplied facts. A re-run keeps, by CRD, the email, email source and status typed in the UI, and any draft edited there.
 
 ## Using it
 
