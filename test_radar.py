@@ -1,5 +1,5 @@
 import io, os, tempfile, unittest, xml.etree.ElementTree as ET
-from datetime import date
+from datetime import date, timedelta
 import fetch_new_rias as F
 import rank_and_draft as R
 
@@ -57,6 +57,25 @@ class Score(unittest.TestCase):
     def test_maybe_not_new_penalised(self):
         rows = score_rows([dict(self.base, crd="1", name="a", maybe_not_new="True"), dict(self.base, crd="2", name="b")])
         self.assertEqual(rows[0]["crd"], "2")
+
+    def test_newer_firm_ranks_higher_within_30_days(self):
+        today = date.today()
+        rows = score_rows([dict(self.base, crd="1", name="a", reg_date=(today - timedelta(days=25)).isoformat()),
+                           dict(self.base, crd="2", name="b", reg_date=(today - timedelta(days=3)).isoformat())])
+        self.assertEqual(rows[0]["crd"], "2")
+        self.assertGreater(rows[0]["score"], rows[1]["score"])
+
+    def test_age_points_never_rise_with_age(self):
+        today = date.today()
+        pts = [R.age_points((today - timedelta(days=d)).isoformat(), 25, today) for d in range(0, 1200, 5)]
+        self.assertEqual(pts, sorted(pts, reverse=True))
+        self.assertEqual(pts[0], 25)
+        self.assertEqual(pts[-1], 0)
+
+    def test_maybe_not_new_never_beats_its_own_age(self):
+        old = (date.today() - timedelta(days=60)).isoformat()
+        parts, _ = R.score_row(dict(self.base, reg_date=old, maybe_not_new="True"), CFG, date.today())
+        self.assertEqual(parts["firm_age"], R.age_points(old, CFG["weights"]["firm_age"], date.today()))
 
     def test_template_draft_is_short_and_truthful(self):
         s, b = R.draft_template(dict(self.base, name="X CAPITAL LLC", breakaway="True", prior_firm="UBS"), CFG)
