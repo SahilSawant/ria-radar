@@ -505,7 +505,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        f = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode()).items()}
+        f = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode(), keep_blank_values=True).items()}
         p = urlparse(self.path).path
         if p == "/start":
             days = f.get("days", "30") if f.get("days", "30").isdigit() else "30"
@@ -536,7 +536,7 @@ class H(BaseHTTPRequestHandler):
             self.send(b"{}", 200 if hit else 404, "application/json")
         elif p == "/settings":
             c = json.load(open(CFG))
-            c["sender_name"] = f.get("sender_name", c["sender_name"]).strip()
+            c["sender_name"] = f.get("sender_name", "").strip() or c["sender_name"]   # drafts are signed, so never blank
             c["pravar_one_liner"] = f.get("pravar_one_liner", "").strip()
             c["preferred_custodians"] = [x.strip() for x in f.get("custodians", "").split(",") if x.strip()]
             try:

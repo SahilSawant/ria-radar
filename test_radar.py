@@ -189,6 +189,23 @@ class App(unittest.TestCase):
         self.assertIn("-- finished --", j["log"])
 
 
+    def test_blank_fields_clear_but_sender_stays(self):
+        R.write_csv(os.path.join(A.OUT, "05_ranked_with_drafts.csv"),
+                    [{"crd": "1", "draft_subject": "S", "draft_body": "B", "email": "a@b.co", "email_source": "x"}], R.OUT_FIELDS)
+        code, _ = self.post("/save", {"crd": "1", "subject": "S", "body": "B", "email": "", "email_source": "", "status": "skip"})
+        r = A.read_csv("05_ranked_with_drafts.csv")[0]
+        self.assertEqual((code, r["email"], r["email_source"], r["status"], r["draft_edited"]), (200, "", "", "skip", ""))
+        self.post("/save", {"crd": "1", "subject": "S", "body": ""})
+        r = A.read_csv("05_ranked_with_drafts.csv")[0]
+        self.assertEqual((r["draft_body"], r["draft_edited"]), ("", "True"))
+        sender = json.load(open(A.CFG))["sender_name"]
+        form = {"sender_name": " ", "pravar_one_liner": "", "custodians": "", "aum_min": "1", "aum_max": "2"}
+        form.update({"w_" + k: "10" for k, _ in A.FACTORS})
+        self.assertEqual(self.post("/settings", form)[0], 200)   # urllib follows the 303
+        c = json.load(open(A.CFG))
+        self.assertEqual((c["sender_name"], c["pravar_one_liner"], c["preferred_custodians"]), (sender, "", []))
+
+
 def score_rows(rows):
     for r in rows:
         r.setdefault("prior_firm", ""), r.setdefault("prior_firm_end", "")
