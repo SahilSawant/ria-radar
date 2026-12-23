@@ -32,13 +32,13 @@ def run_job(name, cmds):
             with lock:
                 job["step"] = c[0]
                 job["log"] += "$ python %s\n" % " ".join(c)
-            p = subprocess.Popen([sys.executable] + c, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            for line in p.stdout:
-                if line.startswith("  enriched"):
-                    line = line.rstrip() + "\n"
-                with lock:
-                    job["log"] += line
-            if p.wait():   # a failed fetch must not feed stale files into scoring
+            with subprocess.Popen([sys.executable] + c, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
+                for line in p.stdout:
+                    if line.startswith("  enriched"):
+                        line = line.rstrip() + "\n"
+                    with lock:
+                        job["log"] += line
+            if p.returncode:   # a failed fetch must not feed stale files into scoring
                 with lock:
                     job["error"] = "%s failed (exit %d)" % (c[0], p.returncode)
                     job["log"] += "-- %s --\n" % job["error"]
