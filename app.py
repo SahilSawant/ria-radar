@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "data", "out")
 CFG = os.path.join(HERE, "config.json")
 PORT = int(os.environ.get("PORT", 8765))
-job = {"name": "", "running": False, "log": "", "step": ""}
+job = {"name": "", "running": False, "log": "", "step": "", "error": ""}
 lock = threading.Lock()
 FACTORS = [("firm_age", "Firm age"), ("team_size", "Team size"), ("breakaway", "Breakaway"),
            ("aum_band", "AUM band"), ("custodian", "Custodian"), ("contactable", "Contactable")]
@@ -35,14 +35,19 @@ def run_job(name, cmds):
                     line = line.rstrip() + "\n"
                 with lock:
                     job["log"] += line
-            p.wait()
+            if p.wait():   # a failed fetch must not feed stale files into scoring
+                with lock:
+                    job["error"] = "%s failed (exit %d)" % (c[0], p.returncode)
+                    job["log"] += "-- %s --\n" % job["error"]
+                break
         with lock:
             job["running"], job["step"] = False, ""
-            job["log"] += "-- finished --\n"
+            if not job["error"]:
+                job["log"] += "-- finished --\n"
     with lock:
         if job["running"]:
             return False
-        job.update(name=name, running=True, log="", step="")
+        job.update(name=name, running=True, log="", step="", error="")
     threading.Thread(target=go, daemon=True).start()
     return True
 
@@ -230,7 +235,7 @@ details[open] summary .i{transform:rotate(180deg)}
 .wrow label{color:var(--muted);font-weight:500}
 .hd2{display:flex;align-items:center;gap:12px;margin-bottom:16px}.hd2 .i{color:var(--accentText)}.hd2 h2{font:600 16px/24px 'Geist',sans-serif}
 .toast{position:fixed;left:50%;bottom:24px;z-index:30;display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;border-radius:12px;background:var(--card);box-shadow:var(--float);font-weight:500;transform:translate(-50%,16px);opacity:0;pointer-events:none}
-.toast.on{transform:translate(-50%,0);opacity:1}.toast .i{color:var(--success)}
+.toast.on{transform:translate(-50%,0);opacity:1}.toast .i{color:var(--success)}.toast.err .i{color:var(--danger)}
 /* motion (D? R8): inside no-preference only */
 @media (prefers-reduced-motion:no-preference){
 .btn,.tab,.lrow,.field input,.field select,.field textarea,.nav,.sbox,.step{transition:background-color 200ms cubic-bezier(.2,.8,.2,1),box-shadow 200ms cubic-bezier(.2,.8,.2,1),color 200ms cubic-bezier(.2,.8,.2,1),transform 220ms cubic-bezier(.2,.8,.2,1)}
@@ -298,7 +303,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=u=>{u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u)){if(/^[a-z][a-z0-9+.-]*:/i.test(u))return '';u='http://'+u}return u};
 const motion=matchMedia('(prefers-reduced-motion: no-preference)').matches;
-const toast=m=>{const t=$('toast');t.innerHTML=ic('check')+esc(m);t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2200)};
+const toast=(m,bad)=>{const t=$('toast');t.innerHTML=ic(bad?'info':'check')+esc(m);t.classList.toggle('err',!!bad);t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2200)};
 (function(){const k='radar-theme',r=document.documentElement;
  const set=t=>{r.dataset.theme=t;try{localStorage.setItem(k,t)}catch(e){}};
  let t=new URLSearchParams(location.search).get('theme');try{t=t||localStorage.getItem(k)}catch(e){}
@@ -365,11 +370,11 @@ RUN_JS = r"""
 let was=false;
 async function poll(){try{const j=await (await fetch('/api/job')).json();const log=$('log');const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-20;
  log.textContent=j.log||'Nothing run yet.';if(stick)log.scrollTop=log.scrollHeight;
- $('state').innerHTML=j.running?'<i class="dot live"></i>Running':'<i class="dot off"></i>Idle';
+ $('state').innerHTML=j.running?'<i class="dot live"></i>Running':j.error?`<span class="chip warn">${ic('info',14)}${esc(j.error)}</span>`:'<i class="dot off"></i>Idle';
  $('prog').classList.toggle('on',j.running);
  document.querySelectorAll('[data-job]').forEach(b=>b.disabled=j.running);
  document.querySelectorAll('.step').forEach(s=>s.dataset.on=j.running&&s.dataset.script===j.step);
- if(was&&!j.running)toast('Finished');was=j.running}catch(e){}}
+ if(was&&!j.running)toast(j.error||'Finished',!!j.error);was=j.running}catch(e){}}
 document.querySelectorAll('[data-job]').forEach(b=>b.onclick=async()=>{const fd=new URLSearchParams({job:b.dataset.job,days:$('days').value||'30'});
  const r=await fetch('/start',{method:'POST',body:fd});if(!r.ok)toast('Already running');poll()});
 poll();setInterval(poll,1000);

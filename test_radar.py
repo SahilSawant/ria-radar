@@ -1,8 +1,9 @@
-import io, json, os, tempfile, unittest, xml.etree.ElementTree as ET
+import io, json, os, tempfile, time, unittest, xml.etree.ElementTree as ET
 from unittest import mock
 from datetime import date, timedelta
 import fetch_new_rias as F
 import rank_and_draft as R
+import app as A
 
 SEC = """<Firm><Info FirmCrdNb="9" BusNm="NEW CO" LegalNm="NEW CO LLC"/><MainAddr City="AUSTIN" State="TX" PhNb="1"/>
 <Rgstn FirmType="Registered" St="APPROVED" Dt="2026-12-10"/><FormInfo><Part1A>
@@ -132,6 +133,27 @@ class Rerun(unittest.TestCase):
         self.assertEqual((a["draft_subject"], a["draft_body"]), ("My subject", "My body"))
         self.assertEqual(b["status"], "contacted")
         self.assertEqual(b["draft_subject"], rows[1]["draft_subject"])   # unedited draft is regenerated
+
+
+class App(unittest.TestCase):
+    def wait_job(self):
+        for _ in range(200):
+            with A.lock:
+                if not A.job["running"]:
+                    return dict(A.job)
+            time.sleep(0.02)
+        self.fail("job still running")
+
+    def test_run_job_stops_on_failure(self):
+        self.assertTrue(A.run_job("t", [["-c", "import sys; sys.exit(3)"], ["-c", "print('second')"]]))
+        j = self.wait_job()
+        self.assertEqual(j["error"], "-c failed (exit 3)")
+        self.assertNotIn("second", j["log"])
+        self.assertNotIn("-- finished --", j["log"])
+        self.assertTrue(A.run_job("t", [["-c", "print('ok')"]]))
+        j = self.wait_job()
+        self.assertEqual(j["error"], "")
+        self.assertIn("-- finished --", j["log"])
 
 
 def score_rows(rows):
