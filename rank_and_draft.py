@@ -162,20 +162,24 @@ def enrich(rows, cfg, use_web):
 
 
 # ----------------------------------------------------------------------------- scoring
-def months_since(d, today):
-    y, m, _ = (int(x) for x in d.split("-"))
-    return (today.year - y) * 12 + (today.month - m)
+# Share of the firm_age weight by days since registration. Counted in days, not months: with a 30-day
+# window every firm was "0 months old" and got full points, so age didn't rank anyone. Newest first.
+AGE_STEPS = [(7, 1.0), (14, 0.8), (30, 0.6), (90, 0.4), (365, 0.3), (730, 0.2), (1095, 0.1)]
+
+
+def age_points(reg_date, weight, today):
+    days = (today - date.fromisoformat(reg_date)).days
+    return next((round(weight * share) for limit, share in AGE_STEPS if days <= limit), 0)
 
 
 def score_row(r, cfg, today, use_custodian=True):
     """Return (parts: {factor: points}, max_points: {factor: weight}). Weights are the maximums."""
     w = cfg["weights"]
     parts = {}
-    age = months_since(r["reg_date"], today)
+    parts["firm_age"] = age_points(r["reg_date"], w["firm_age"], today)
     if truthy(r.get("maybe_not_new")):
-        parts["firm_age"] = min(w["firm_age"], cfg["maybe_not_new_age_points"])
-    else:
-        parts["firm_age"] = w["firm_age"] if age < 12 else round(w["firm_age"] * 0.6) if age < 24 else round(w["firm_age"] * 0.32) if age < 36 else 0
+        # Probably an older firm that changed regulator: never more than the cap, never more than its own date earns.
+        parts["firm_age"] = min(parts["firm_age"], cfg["maybe_not_new_age_points"])
     n = num(r.get("employees")) or 0
     parts["team_size"] = w["team_size"] if 1 <= n <= 3 else round(w["team_size"] * 0.6) if 4 <= n <= 5 else 0
     parts["breakaway"] = w["breakaway"] if truthy(r.get("breakaway")) else 0
