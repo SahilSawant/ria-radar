@@ -1,4 +1,4 @@
-import io, os, tempfile, unittest, xml.etree.ElementTree as ET
+import io, json, os, tempfile, unittest, xml.etree.ElementTree as ET
 from datetime import date, timedelta
 import fetch_new_rias as F
 import rank_and_draft as R
@@ -76,6 +76,28 @@ class Score(unittest.TestCase):
         old = (date.today() - timedelta(days=60)).isoformat()
         parts, _ = R.score_row(dict(self.base, reg_date=old, maybe_not_new="True"), CFG, date.today())
         self.assertEqual(parts["firm_age"], R.age_points(old, CFG["weights"]["firm_age"], date.today()))
+
+    def test_aum_dropped_when_most_firms_have_none(self):
+        rows = score_rows([dict(self.base, crd="1", name="a"), dict(self.base, crd="2", name="b"),
+                           dict(self.base, crd="3", name="c", aum="100000000")])
+        for r in rows:
+            self.assertNotIn("aum_band", json.loads(r["score_parts"]))
+            self.assertTrue(0 <= r["score"] <= 100)
+
+    def test_aum_kept_when_most_firms_report_it(self):
+        rows = score_rows([dict(self.base, crd="1", name="a", aum="5000000000"),
+                           dict(self.base, crd="2", name="b", aum="100000000"),
+                           dict(self.base, crd="3", name="c")])
+        self.assertEqual(rows[0]["crd"], "2")   # inside the target band
+        self.assertIn("aum_band", json.loads(rows[0]["score_parts"]))
+
+    def test_reason_never_claims_band_for_unknown_aum(self):
+        rows = score_rows([dict(self.base, crd="1", name="a", aum="100000000"),
+                           dict(self.base, crd="2", name="b", aum="100000000"),
+                           dict(self.base, crd="3", name="c", website="", founder_name="", employees="9")])
+        unknown = next(r for r in rows if r["crd"] == "3")
+        self.assertIn("aum_band", json.loads(unknown["score_parts"]))
+        self.assertNotIn("AUM", unknown["why_they_fit"])
 
     def test_template_draft_is_short_and_truthful(self):
         s, b = R.draft_template(dict(self.base, name="X CAPITAL LLC", breakaway="True", prior_firm="UBS"), CFG)
