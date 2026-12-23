@@ -213,7 +213,7 @@ kbd{font:500 12px/16px 'Geist',sans-serif;color:var(--faint);background:var(--su
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .facts{display:grid;grid-template-columns:1fr 1fr;gap:4px 24px;margin-top:20px}
 .fact{display:flex;align-items:center;gap:12px;min-height:36px;color:var(--ink);min-width:0}
-.fact .i{color:var(--icon)}.fact span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fact.mut{color:var(--faint)}
+.fact .i{color:var(--icon)}.fact u{color:var(--accentText);text-decoration:none}a.fact:hover u{text-decoration:underline}.fact span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fact.mut{color:var(--faint)}
 .parts{display:grid;grid-template-columns:1fr 1fr;gap:10px 24px;margin-top:20px}
 .part{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}.part em{font-style:normal;color:var(--faint);width:36px;text-align:right}.part .meter{margin-left:auto}
 .stack{display:flex;flex-direction:column;gap:16px}.row{display:flex;align-items:center;gap:12px}
@@ -291,6 +291,12 @@ _I = {
     "target": '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/>',
     "building": '<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>',
     "scale": '<path d="M12 4v16M6 20h12M5 8h14M5 8l-2.5 6a3 3 0 0 0 5 0zM19 8l-2.5 6a3 3 0 0 0 5 0z"/>',
+    "LinkedIn": '<path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6z"/><rect x="2" y="9" width="4" height="12"/><circle cx="4" cy="4" r="2"/>',
+    "Facebook": '<path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/>',
+    "X": '<path d="M4 4l11.7 16H20L8.3 4z"/><path d="M4 20l6.8-6.8M13.2 10.8 20 4"/>',
+    "Instagram": '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/>',
+    "YouTube": '<path d="M2.5 17a24 24 0 0 1 0-10 2 2 0 0 1 1.4-1.4 50 50 0 0 1 16.2 0A2 2 0 0 1 21.5 7a24 24 0 0 1 0 10 2 2 0 0 1-1.4 1.4 50 50 0 0 1-16.2 0A2 2 0 0 1 2.5 17"/><path d="m10 15 5-3-5-3z"/>',
+    "TikTok": '<path d="M21 7.9V12a10 10 0 0 1-5-2v4.5a6.5 6.5 0 1 1-8-6.3v4.3a2.5 2.5 0 1 0 4 2V3h4.1A6 6 0 0 0 21 7.9z"/>',
 }
 
 
@@ -343,7 +349,7 @@ function open_(i){sel=i;history.replaceState(null,'','#'+rows[i].crd);const r=ro
   <div class="fig big" title="Fit score"><span id="bign">0</span><small>Rank ${esc(r.rank)}</small></div><button class="btn ghost ico" id="x" aria-label="Close">${ic('x')}</button></div>
  <div class="facts">${fact('user',r.founder_name)}${fact('phone',r.phone)}${fact('pin',loc)}${fact('cal',r.reg_date)}${fact('people',r.employees?r.employees+' staff':'')}${fact('coin',+r.aum>0?'$'+(+r.aum).toLocaleString():'')}</div>
  <div class="row" style="margin-top:8px">${site?`<a class="btn sm" href="${esc(site)}" target=_blank rel=noopener>${ic('globe')}Website</a>`:''}${li?`<a class="btn sm" href="${esc(li)}" target=_blank rel=noopener>${ic('link')}LinkedIn</a>`:''}${so.length?`<button type="button" class="btn sm" id="soc" aria-expanded="false" aria-controls="socl">${ic('people')}Socials (${so.length})</button>`:''}</div>
- ${so.length?`<div class="facts hide" id="socl" style="margin-top:8px">${so.map(([n,u])=>`<a class="fact" href="${esc(u)}" target=_blank rel=noopener title="${esc(u)}">${ic('link')}<span>${esc(n)} · ${esc(u.replace(/^https?:\/\/(www\.)?/i,''))}</span></a>`).join('')}</div>`:''}
+ ${so.length?`<div class="facts hide" id="socl" style="margin-top:8px">${so.map(([n,u])=>`<a class="fact" href="${esc(u)}" target=_blank rel=noopener title="${esc(u)}">${ic(I[n]?n:'link')}<span><u>${esc(n)}</u></span></a>`).join('')}</div>`:''}
  ${Object.keys(p).length?'<div class="parts">'+FACT.map(([k,n])=>p[k]==null?'':`<div class="part">${n}<span class="meter"><i data-w="${Math.round(100*p[k]/(w[k]||1))}"></i></span><em>${p[k]}/${w[k]}</em></div>`).join('')+'</div>':''}
  <form id="df" class="stack" style="margin-top:24px"><div class="field"><label for="su">Subject</label><input id="su" name="subject" value="${esc(r.draft_subject)}"></div>
  <div class="field"><label for="bo">Email</label><textarea id="bo" name="body" placeholder="${r.draft_body?'':'No draft outside the top '+D.draftN}">${esc(r.draft_body)}</textarea></div>
