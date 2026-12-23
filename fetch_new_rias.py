@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""New RIA Radar, steps 1-2 (+ people): SEC/state/representative feeds -> 01_raw.csv, 02_candidates.csv.
+
+    python fetch_new_rias.py --contact you@yourcompany.com --days 30
+
+Standard library only. Files are downloaded once into data/raw and reused.
+"""
+import argparse
+import csv
+import gzip
+import io
+import json
+import os
+import re
+import statistics
+import sys
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import date, datetime, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = "https://reports.adviserinfo.sec.gov/reports/CompilationReports"
+MANIFEST = BASE + "/CompilationReports.manifest.json"
+
+# Large broker-dealers / wirehouses. A move from one of these is the "breakaway" signal.
+LARGE_BD = [
+    "WELLS FARGO", "MERRILL", "MORGAN STANLEY", "UBS ", "J.P. MORGAN", "JPMORGAN", "J P MORGAN",
+    "GOLDMAN", "EDWARD JONES", "EDWARD D. JONES", "RAYMOND JAMES", "AMERIPRISE", "STIFEL", "RBC CAPITAL",
+    "RBC WEALTH", "CITIGROUP", "BANK OF AMERICA", "NORTHWESTERN MUTUAL", "CHARLES SCHWAB", "FIDELITY BROKERAGE",
+    "VANGUARD", "BAIRD", "TRUIST", "JANNEY", "OPPENHEIMER", "PNC INVESTMENTS", "US BANCORP", "U.S. BANCORP",
+]
+
+RAW_FIELDS = [
+    "crd", "name", "legal_name", "regulator", "reg_date", "reg_status", "employees", "adv_staff", "aum",
+    "plans", "manages_individuals", "phone", "city", "state", "website", "linkedin_url", "maybe_not_new",
+]
+PEOPLE_FIELDS = ["founder_name", "founder_designations", "people", "prior_firm", "prior_firm_end", "breakaway"]
+
+
+# ----------------------------------------------------------------------------- download
+def http_get(url, dest, contact):
+    ua = "pravar-new-ria-radar (%s)" % contact if contact else "pravar-new-ria-radar"
+    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    with urllib.request.urlopen(req, timeout=120) as r, open(dest + ".part", "wb") as f:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+    os.replace(dest + ".part", dest)
+
+
+def ensure_files(raw_dir, contact):
+    """Return dict sec/state/indvl -> local path, downloading whatever is missing."""
+    os.makedirs(raw_dir, exist_ok=True)
+    found = {}
+    for fn in os.listdir(raw_dir):
+        for key, tag in (("sec", "IA_FIRM_SEC_Feed"), ("state", "IA_FIRM_STATE_Feed"), ("indvl", "IA_INDVL_Feed")):
+            if fn.startswith(tag) and not fn.endswith(".part"):
+                if key not in found or fn > os.path.basename(found[key]):
+                    found[key] = os.path.join(raw_dir, fn)
+    if len(found) == 3:
+        return found
+    req = urllib.request.Request(MANIFEST, headers={"User-Agent": "pravar-new-ria-radar (%s)" % contact})
+    manifest = json.load(urllib.request.urlopen(req, timeout=60))
+    for f in manifest["files"]:
+        name = f["name"]
+        for key, tag in (("sec", "IA_FIRM_SEC_Feed"), ("state", "IA_FIRM_STATE_Feed"), ("indvl", "IA_INDVL_Feed")):
+            if name.startswith(tag) and key not in found:
+                dest = os.path.join(raw_dir, name)
+                print("downloading %s (%s)" % (name, f.get("size")), file=sys.stderr)
+                http_get(BASE + "/" + name, dest, contact)
+                found[key] = dest
+    return found
+
+
+# ----------------------------------------------------------------------------- parsing
+def pdate(s):
+    try:
+        return datetime.strptime(s[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def to_int(s):
+    try:
+        return int(float(s))
+    except (TypeError, ValueError):
+        return None
+
+
+def open_xml(path):
+    if path.endswith(".gz"):
+        return gzip.open(path, "rb")
+    return open(path, "rb")
+
+
+def firm_common(firm):
+    """Fields shared by the SEC and state firm records."""
+    info = firm.find("Info")
+    p1a = firm.find("FormInfo/Part1A")
+    emp = adv = aum = None
+    plans = mgmt = None
+    sites = []
+    if p1a is not None:
+        a = p1a.find("Item5A")
+        emp = to_int(a.get("TtlEmp")) if a is not None else None
+        b = p1a.find("Item5B")
+        if b is not None:
+            adv = to_int(b.get("Q5B1"))
+        f = p1a.find("Item5F")
+        if f is not None:
+            aum = to_int(f.get("Q5F2C"))
+        g = p1a.find("Item5G")
+        if g is not None and g.attrib:
+            plans = g.get("Q5G1") == "Y"
+            mgmt = g.get("Q5G2") == "Y"
+        sites = [w.text.strip() for w in p1a.findall("Item1/WebAddrs/WebAddr") if w.text and w.text.strip()]
+    linkedin = next((s for s in sites if "linkedin.com" in s.lower()), "")
+    own = [s for s in sites if not re.search(r"linkedin|facebook|twitter|x\.com|instagram|youtube", s, re.I)]
+    return {
+        "crd": info.get("FirmCrdNb"),
+        "name": (info.get("BusNm") or info.get("LegalNm") or "").strip(),
+        "legal_name": (info.get("LegalNm") or "").strip(),
+        "employees": emp, "adv_staff": adv, "aum": aum,
+        "plans": plans, "manages_individuals": mgmt,
+        "website": own[0] if own else "", "linkedin_url": linkedin,
+    }
+
+
+def iter_firms(path, kind, since):
+    """Yield one dict per firm whose first registration falls on/after `since`."""
+    gen_on = None
+    with open_xml(path) as fh:
+        for ev, el in ET.iterparse(fh, events=("start", "end")):
+            if ev == "start":
+                if gen_on is None and el.get("GenOn"):
+                    gen_on = pdate(el.get("GenOn"))
+                continue
+            if el.tag != "Firm":
+                continue
+            row = None
+            try:
+                row = parse_firm(el, kind, since)
+            finally:
+                el.clear()
+            if row:
+                yield row
+
+
+def parse_firm(el, kind, since):
+    if kind == "sec":
+        rg = el.find("Rgstn")
+        if rg is None or rg.get("St") != "APPROVED" or rg.get("FirmType") != "Registered":
+            return None
+        d = pdate(rg.get("Dt"))
+        if d is None or d < since:
+            return None
+        row = firm_common(el)
+        addr = el.find("MainAddr")
+        row.update(regulator="SEC", reg_date=d.isoformat(), reg_status=rg.get("St"),
+                   phone=addr.get("PhNb", "") if addr is not None else "",
+                   city=(addr.get("City", "") if addr is not None else "").title(),
+                   state=addr.get("State", "") if addr is not None else "")
+        return row
+    # state: earliest approval across states
+    dts = []
+    states = []
+    for r in el.findall("StateRgstn/Rgltrs/Rgltr"):
+        if r.get("St") == "APPROVED" and pdate(r.get("Dt")):
+            dts.append(pdate(r.get("Dt")))
+            states.append(r.get("Cd"))
+    if not dts:
+        return None
+    d = min(dts)
+    if d < since:
+        return None
+    row = firm_common(el)
+    addr = el.find("MainAddr")
+    home = el.find("FormInfo/Part1A/Item3C")
+    row.update(regulator="STATE:" + ",".join(sorted(set(states))), reg_date=d.isoformat(), reg_status="APPROVED",
+               phone=addr.get("PhNb", "") if addr is not None else "", city="",
+               state=(home.get("StateCD") if home is not None else "") or states[0])
+    return row
+
+
+def feed_date(path):
+    with open_xml(path) as fh:
+        for ev, el in ET.iterparse(fh, events=("start",)):
+            return pdate(el.get("GenOn"))
+
+
+def flag_maybe_not_new(rows):
+    """Brand-new firms get high CRD numbers. A CRD far below the pack suggests an older firm that
+    switched regulator. Fence = Q1 - 1.5*IQR of the window's CRDs."""
+    crds = sorted(int(r["crd"]) for r in rows)
+    if len(crds) < 8:
+        for r in rows:
+            r["maybe_not_new"] = False
+        return
+    q = statistics.quantiles(crds, n=4)
+    fence = q[0] - 1.5 * (q[2] - q[0])
+    for r in rows:
+        r["maybe_not_new"] = int(r["crd"]) < fence
+
+
+# ----------------------------------------------------------------------------- people
+def is_large_bd(org):
+    o = (org or "").upper() + " "
+    return any(k in o for k in LARGE_BD)
+
+
+def iter_indvl_xml(path):
+    if path.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            for n in sorted(z.namelist()):
+                if n.lower().endswith(".xml"):
+                    with z.open(n) as fh:
+                        yield fh
+    else:
+        with open(path, "rb") as fh:
+            yield fh
+
+
+def load_people(path, crds):
+    """crd -> list of person dicts (current employees of candidate firms)."""
+    out = {}
+    for fh in iter_indvl_xml(path):
+        for ev, el in ET.iterparse(fh, events=("end",)):
+            if el.tag != "Indvl":
+                continue
+            cur = [c for c in el.findall("CrntEmps/CrntEmp") if c.get("orgPK") in crds]
+            if cur:
+                info = el.find("Info")
+                name = " ".join(x for x in (info.get("firstNm"), info.get("midNm"), info.get("lastNm")) if x).title()
+                starts = [pdate(r.get("stDt")) for c in cur for r in c.findall("CrntRgstns/CrntRgstn")]
+                starts = [s for s in starts if s]
+                prevs = []
+                for p in el.findall("PrevRgstns/PrevRgstn"):
+                    prevs.append((p.get("orgNm", ""), pdate(p.get("regEndDt"))))
+                desig = "; ".join(d.get("dsgntnNm") for d in el.findall("Dsgntns/Dsgntn") if d.get("dsgntnNm"))
+                person = {"name": name, "designations": desig, "link": info.get("link", ""),
+                          "start": min(starts) if starts else None, "prevs": prevs}
+                for c in cur:
+                    out.setdefault(c.get("orgPK"), []).append(person)
+            el.clear()
+    return out
+
+
+def summarize_people(people, reg_date):
+    """Pick a founder (breakaway first, else earliest registered) and the breakaway signal."""
+    res = {k: "" for k in PEOPLE_FIELDS}
+    res["breakaway"] = False
+    if not people:
+        return res
+    ref = pdate(reg_date)
+    best = None
+    for p in people:
+        p["bd_prev"] = None
+        for org, end in sorted(p["prevs"], key=lambda x: x[1] or date.min, reverse=True):
+            # large BD, left within a year before the firm registered (or after)
+            if is_large_bd(org) and end and ref and end >= ref - timedelta(days=365):
+                p["bd_prev"] = (org, end)
+                break
+        key = (p["bd_prev"] is not None, -(p["start"] or date.max).toordinal())
+        if best is None or key > best[0]:
+            best = (key, p)
+    p = best[1]
+    res["founder_name"] = p["name"]
+    res["founder_designations"] = p["designations"]
+    res["people"] = "; ".join(x["name"] for x in people)
+    if p["bd_prev"]:
+        res.update(prior_firm=p["bd_prev"][0].title(), prior_firm_end=p["bd_prev"][1].isoformat(), breakaway=True)
+    else:
+        last = max((x for x in p["prevs"] if x[1]), key=lambda x: x[1], default=None)
+        if last:
+            res.update(prior_firm=last[0].title(), prior_firm_end=last[1].isoformat())
+    return res
+
+
+# ----------------------------------------------------------------------------- main
+def write_csv(path, rows, fields):
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+
+
+def apply_filter(rows, max_staff, require_services=True):
+    keep = []
+    for r in rows:
+        n = r["employees"]
+        if n is None or not (1 <= n <= max_staff):
+            continue
+        if require_services and not (r["plans"] or r["manages_individuals"]):
+            continue
+        keep.append(r)
+    return keep
+
+
+def merge_sec_over_state(sec, state):
+    sec_crds = {r["crd"] for r in sec}
+    return sec + [r for r in state if r["crd"] not in sec_crds]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--contact", default="", help="your email; goes in the User-Agent for SEC downloads")
+    ap.add_argument("--days", type=int, default=30, help="registered within this many days of the feed date")
+    ap.add_argument("--max-staff", type=int, default=5)
+    ap.add_argument("--raw-dir", default=os.path.join(HERE, "data", "raw"))
+    ap.add_argument("--out-dir", default=os.path.join(HERE, "data", "out"))
+    ap.add_argument("--only-unseen", action="store_true", help="skip firms listed by an earlier run")
+    ap.add_argument("--skip-people", action="store_true", help="skip the 1 GB representatives file")
+    a = ap.parse_args(argv)
+
+    files = ensure_files(a.raw_dir, a.contact)
+    os.makedirs(a.out_dir, exist_ok=True)
+    ref = feed_date(files["sec"])
+    since = ref - timedelta(days=a.days)
+    print("feed date %s, window starts %s" % (ref, since))
+
+    sec = list(iter_firms(files["sec"], "sec", since))
+    state = list(iter_firms(files["state"], "state", since))
+    rows = merge_sec_over_state(sec, state)
+    flag_maybe_not_new(rows)
+    rows.sort(key=lambda r: r["reg_date"], reverse=True)
+    write_csv(os.path.join(a.out_dir, "01_raw.csv"), rows, RAW_FIELDS)
+    print("01_raw: %d new firms (%d SEC, %d state)" % (len(rows), len(sec), len(state)))
+
+    cands = apply_filter(rows, a.max_staff)
+    print("02_candidates: %d after 1-%d staff + planning/portfolio-mgmt filter" % (len(cands), a.max_staff))
+
+    seen_path = os.path.join(a.out_dir, "seen_crds.txt")
+    seen = set(open(seen_path).read().split()) if os.path.exists(seen_path) else set()
+    if a.only_unseen:
+        cands = [r for r in cands if r["crd"] not in seen]
+        print("   %d unseen" % len(cands))
+
+    people = {} if a.skip_people else load_people(files["indvl"], {r["crd"] for r in cands})
+    for r in cands:
+        r.update(summarize_people(people.get(r["crd"], []), r["reg_date"]))
+    write_csv(os.path.join(a.out_dir, "02_candidates.csv"), cands, RAW_FIELDS + PEOPLE_FIELDS)
+    print("   %d with a named person, %d breakaway" % (
+        sum(1 for r in cands if r["founder_name"]), sum(1 for r in cands if r["breakaway"])))
+    with open(seen_path, "w") as f:
+        f.write("\n".join(sorted(seen | {r["crd"] for r in cands})))
+    return cands
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,74 @@
+import io, os, tempfile, unittest, xml.etree.ElementTree as ET
+from datetime import date
+import fetch_new_rias as F
+import rank_and_draft as R
+
+SEC = """<Firm><Info FirmCrdNb="9" BusNm="NEW CO" LegalNm="NEW CO LLC"/><MainAddr City="AUSTIN" State="TX" PhNb="1"/>
+<Rgstn FirmType="Registered" St="APPROVED" Dt="2026-12-10"/><FormInfo><Part1A>
+<Item1><WebAddrs><WebAddr>https://newco.com</WebAddr><WebAddr>https://linkedin.com/in/x</WebAddr></WebAddrs></Item1>
+<Item5A TtlEmp="2"/><Item5B Q5B1="1"/><Item5F Q5F2C="0"/><Item5G Q5G1="Y" Q5G2="N"/></Part1A></FormInfo></Firm>"""
+STATE = """<Firm><Info FirmCrdNb="8" BusNm="ST CO"/><MainAddr PhNb="2"/><StateRgstn><Rgltrs>
+<Rgltr Cd="VA" St="APPROVED" Dt="2026-12-01"/><Rgltr Cd="MD" St="APPROVED" Dt="2026-12-05"/></Rgltrs></StateRgstn>
+<FormInfo><Part1A><Item1><WebAddrs/></Item1><Item3C StateCD="VA"/><Item5A TtlEmp="9"/><Item5G Q5G1="N" Q5G2="Y"/></Part1A></FormInfo></Firm>"""
+CFG = R.load_config(os.path.join(os.path.dirname(__file__), "config.json"))
+
+
+class Fetch(unittest.TestCase):
+    since = date(2026, 11, 22)
+
+    def test_sec_firm(self):
+        r = F.parse_firm(ET.fromstring(SEC), "sec", self.since)
+        self.assertEqual((r["crd"], r["regulator"], r["employees"], r["plans"]), ("9", "SEC", 2, True))
+        self.assertEqual((r["website"], r["linkedin_url"]), ("https://newco.com", "https://linkedin.com/in/x"))
+
+    def test_old_sec_firm_dropped(self):
+        self.assertIsNone(F.parse_firm(ET.fromstring(SEC.replace("2026-12-10", "2020-01-01")), "sec", self.since))
+
+    def test_state_uses_earliest_approval(self):
+        r = F.parse_firm(ET.fromstring(STATE), "state", self.since)
+        self.assertEqual(r["reg_date"], "2026-12-01")
+
+    def test_filter_and_sec_precedence(self):
+        a = F.parse_firm(ET.fromstring(SEC), "sec", self.since)
+        b = F.parse_firm(ET.fromstring(STATE), "state", self.since)
+        self.assertEqual(len(F.apply_filter([a, b], 5)), 1)           # state firm has 9 staff
+        dup = dict(b, crd="9")
+        self.assertEqual([x["regulator"] for x in F.merge_sec_over_state([a], [dup])], ["SEC"])
+
+    def test_breakaway(self):
+        p = {"name": "A B", "designations": "", "start": date(2026, 12, 1),
+             "prevs": [("MERRILL LYNCH, PIERCE", date(2026, 9, 1))]}
+        self.assertTrue(F.summarize_people([p], "2026-12-10")["breakaway"])
+        p["prevs"] = [("MERRILL LYNCH, PIERCE", date(2020, 9, 1))]
+        self.assertFalse(F.summarize_people([p], "2026-12-10")["breakaway"])
+
+
+class Score(unittest.TestCase):
+    base = {"reg_date": date.today().isoformat(), "employees": "2", "aum": "0", "breakaway": "False",
+            "website": "x.com", "founder_name": "A B", "maybe_not_new": "False", "custodian": ""}
+
+    def test_breakaway_ranks_higher_and_scores_in_range(self):
+        rows = score_rows([dict(self.base, crd="1", name="a", breakaway="True", prior_firm="UBS"),
+                           dict(self.base, crd="2", name="b")])
+        self.assertEqual(rows[0]["crd"], "1")
+        self.assertTrue(all(0 <= r["score"] <= 100 for r in rows))
+        self.assertIn("founder left", rows[0]["why_they_fit"])
+
+    def test_maybe_not_new_penalised(self):
+        rows = score_rows([dict(self.base, crd="1", name="a", maybe_not_new="True"), dict(self.base, crd="2", name="b")])
+        self.assertEqual(rows[0]["crd"], "2")
+
+    def test_template_draft_is_short_and_truthful(self):
+        s, b = R.draft_template(dict(self.base, name="X CAPITAL LLC", breakaway="True", prior_firm="UBS"), CFG)
+        self.assertLess(len(b.split()), 90)
+        self.assertIn("X Capital LLC", b)
+
+
+def score_rows(rows):
+    for r in rows:
+        r.setdefault("prior_firm", ""), r.setdefault("prior_firm_end", "")
+    return R.score(rows, CFG)
+
+
+if __name__ == "__main__":
+    unittest.main()

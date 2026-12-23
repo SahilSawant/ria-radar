@@ -1,0 +1,29 @@
+{
+  "_note": "Edit before the build. Items marked TO CONFIRM are placeholders from the plan doc's open questions.",
+  "sender_name": "Ayon",
+  "pravar_one_liner": "",
+  "weights": {
+    "firm_age": 25,
+    "team_size": 20,
+    "breakaway": 20,
+    "aum_band": 15,
+    "custodian": 10,
+    "contactable": 10
+  },
+  "aum_band": {
+    "target_min": 25000000,
+    "target_max": 500000000,
+    "near_factor": 2.0,
+    "unknown_points": 7
+  },
+  "preferred_custodians": [
+    "Schwab",
+    "Fidelity",
+    "Pershing",
+    "Altruist"
+  ],
+  "maybe_not_new_age_points": 15,
+  "enrich_top_n": 60,
+  "draft_top_n": 25,
+  "llm_model": "claude-haiku-5-5"
+}
