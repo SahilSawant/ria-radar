@@ -296,7 +296,7 @@ def draft(rows, cfg):
 # ----------------------------------------------------------------------------- output
 OUT_FIELDS = ["rank", "name", "crd", "city", "state", "reg_date", "regulator", "employees", "aum", "founder_name",
               "linkedin_search", "phone", "website", "email", "email_source", "custodian", "score", "why_they_fit",
-              "draft_subject", "draft_body"]
+              "draft_subject", "draft_body", "breakaway", "prior_firm", "maybe_not_new", "score_parts", "niche"]
 
 
 def render_html(rows, cfg):
