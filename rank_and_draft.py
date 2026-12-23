@@ -317,7 +317,7 @@ def draft_template(r, cfg):
     obs = observation(r)
     one = cfg["pravar_one_liner"] or "[ADD PRAVAR ONE-LINER IN config.json]"
     subject = "Congrats on %s" % pretty(r["name"])
-    body = ("Hi %s,\n\nI noticed %s %s\n\nWould you be open to a 20-minute call next week?\n\n%s\nCo-founder, Pravar"
+    body = ("Hi %s,\n\nI noticed %s\n\n%s\n\nWould you be open to a 20-minute call next week?\n\n%s\nCo-founder, Pravar"
             % (fn, obs, one, cfg["sender_name"]))
     return subject, body
 

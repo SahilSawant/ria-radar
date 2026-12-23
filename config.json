@@ -1,7 +1,7 @@
 {
   "_note": "Edit before the build. Items marked TO CONFIRM are placeholders from the plan doc's open questions.",
   "sender_name": "Ayon",
-  "pravar_one_liner": "",
+  "pravar_one_liner": "I'm with Pravar AI. We build an AI copilot for RIAs that carries a client from first contact through planning and ongoing service in one place, and tells your advisors who to reach out to next, and why.",
   "weights": {
     "firm_age": 25,
     "team_size": 20,
