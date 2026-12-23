@@ -44,6 +44,16 @@ class Fetch(unittest.TestCase):
         p["prevs"] = [("MERRILL LYNCH, PIERCE", date(2020, 9, 1))]
         self.assertFalse(F.summarize_people([p], "2026-12-10")["breakaway"])
 
+    def test_large_independent_bds_count_as_breakaway(self):
+        for org in ("LPL FINANCIAL LLC", "OSAIC WEALTH, INC.", "CETERA ADVISOR NETWORKS LLC",
+                    "COMMONWEALTH EQUITY SERVICES, LLC", "CAMBRIDGE INVESTMENT RESEARCH, INC.",
+                    "KESTRA INVESTMENT SERVICES, LLC", "SECURITIES AMERICA, INC.", "MML INVESTORS SERVICES, LLC"):
+            self.assertTrue(F.is_large_bd(org), org)
+        for org in ("SMALLTOWN CAPITAL LLC", "LINCOLN INVESTMENT PLANNING, LLC", ""):
+            self.assertFalse(F.is_large_bd(org), org)
+        p = {"name": "A B", "designations": "", "start": date(2026, 12, 1), "prevs": [("LPL FINANCIAL LLC", date(2026, 10, 1))]}
+        self.assertTrue(F.summarize_people([p], "2026-12-10")["breakaway"])
+
 
 class Download(unittest.TestCase):
     old = ["IA_FIRM_SEC_Feed_12_22_2026.xml.gz", "IA_FIRM_STATE_Feed_12_22_2026.xml.gz", "IA_INDVL_Feed_12_22_2026.xml.zip"]
