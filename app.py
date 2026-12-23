@@ -6,6 +6,7 @@ Standard library only. Binds to localhost, no login.
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -16,8 +17,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "data", "out")
 CFG = os.path.join(HERE, "config.json")
 PORT = int(os.environ.get("PORT", 8765))
-job = {"name": "", "running": False, "log": "", "step": ""}
+job = {"name": "", "running": False, "log": "", "step": "", "error": ""}
 lock = threading.Lock()
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")   # also keeps the User-Agent header clean
+FETCH_JOBS = ("fetch", "all_fast")
 FACTORS = [("firm_age", "Firm age"), ("team_size", "Team size"), ("breakaway", "Breakaway"),
            ("aum_band", "AUM band"), ("custodian", "Custodian"), ("contactable", "Contactable")]
 
@@ -29,20 +32,25 @@ def run_job(name, cmds):
             with lock:
                 job["step"] = c[0]
                 job["log"] += "$ python %s\n" % " ".join(c)
-            p = subprocess.Popen([sys.executable] + c, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            for line in p.stdout:
-                if line.startswith("  enriched"):
-                    line = line.rstrip() + "\n"
+            with subprocess.Popen([sys.executable] + c, cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
+                for line in p.stdout:
+                    if line.startswith("  enriched"):
+                        line = line.rstrip() + "\n"
+                    with lock:
+                        job["log"] += line
+            if p.returncode:   # a failed fetch must not feed stale files into scoring
                 with lock:
-                    job["log"] += line
-            p.wait()
+                    job["error"] = "%s failed (exit %d)" % (c[0], p.returncode)
+                    job["log"] += "-- %s --\n" % job["error"]
+                break
         with lock:
             job["running"], job["step"] = False, ""
-            job["log"] += "-- finished --\n"
+            if not job["error"]:
+                job["log"] += "-- finished --\n"
     with lock:
         if job["running"]:
             return False
-        job.update(name=name, running=True, log="", step="")
+        job.update(name=name, running=True, log="", step="", error="")
     threading.Thread(target=go, daemon=True).start()
     return True
 
@@ -230,7 +238,7 @@ details[open] summary .i{transform:rotate(180deg)}
 .wrow label{color:var(--muted);font-weight:500}
 .hd2{display:flex;align-items:center;gap:12px;margin-bottom:16px}.hd2 .i{color:var(--accentText)}.hd2 h2{font:600 16px/24px 'Geist',sans-serif}
 .toast{position:fixed;left:50%;bottom:24px;z-index:30;display:flex;align-items:center;gap:10px;height:44px;padding:0 16px;border-radius:12px;background:var(--card);box-shadow:var(--float);font-weight:500;transform:translate(-50%,16px);opacity:0;pointer-events:none}
-.toast.on{transform:translate(-50%,0);opacity:1}.toast .i{color:var(--success)}
+.toast.on{transform:translate(-50%,0);opacity:1}.toast .i{color:var(--success)}.toast.err .i{color:var(--danger)}
 /* motion (D? R8): inside no-preference only */
 @media (prefers-reduced-motion:no-preference){
 .btn,.tab,.lrow,.field input,.field select,.field textarea,.nav,.sbox,.step{transition:background-color 200ms cubic-bezier(.2,.8,.2,1),box-shadow 200ms cubic-bezier(.2,.8,.2,1),color 200ms cubic-bezier(.2,.8,.2,1),transform 220ms cubic-bezier(.2,.8,.2,1)}
@@ -298,7 +306,7 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const safeUrl=u=>{u=String(u||'').trim();if(!u)return '';if(!/^https?:\/\//i.test(u)){if(/^[a-z][a-z0-9+.-]*:/i.test(u))return '';u='http://'+u}return u};
 const motion=matchMedia('(prefers-reduced-motion: no-preference)').matches;
-const toast=m=>{const t=$('toast');t.innerHTML=ic('check')+esc(m);t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2200)};
+const toast=(m,bad)=>{const t=$('toast');t.innerHTML=ic(bad?'info':'check')+esc(m);t.classList.toggle('err',!!bad);t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2200)};
 (function(){const k='radar-theme',r=document.documentElement;
  const set=t=>{r.dataset.theme=t;try{localStorage.setItem(k,t)}catch(e){}};
  let t=new URLSearchParams(location.search).get('theme');try{t=t||localStorage.getItem(k)}catch(e){}
@@ -362,16 +370,21 @@ const h0=location.hash.slice(1);if(h0){const i=rows.findIndex(r=>r.crd===h0);if(
 """
 
 RUN_JS = r"""
-let was=false;
+let was=false;const FETCH=window.__DATA__.fetchJobs;
 async function poll(){try{const j=await (await fetch('/api/job')).json();const log=$('log');const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-20;
  log.textContent=j.log||'Nothing run yet.';if(stick)log.scrollTop=log.scrollHeight;
- $('state').innerHTML=j.running?'<i class="dot live"></i>Running':'<i class="dot off"></i>Idle';
+ $('state').innerHTML=j.running?'<i class="dot live"></i>Running':j.error?`<span class="chip warn">${ic('info',14)}${esc(j.error)}</span>`:'<i class="dot off"></i>Idle';
  $('prog').classList.toggle('on',j.running);
  document.querySelectorAll('[data-job]').forEach(b=>b.disabled=j.running);
  document.querySelectorAll('.step').forEach(s=>s.dataset.on=j.running&&s.dataset.script===j.step);
- if(was&&!j.running)toast('Finished');was=j.running}catch(e){}}
-document.querySelectorAll('[data-job]').forEach(b=>b.onclick=async()=>{const fd=new URLSearchParams({job:b.dataset.job,days:$('days').value||'30'});
- const r=await fetch('/start',{method:'POST',body:fd});if(!r.ok)toast('Already running');poll()});
+ if(was&&!j.running)toast(j.error||'Finished',!!j.error);was=j.running}catch(e){}}
+const C=$('contact'),note=()=>$('cnote').classList.toggle('hide',!!C.value.trim());
+try{C.value=localStorage.getItem('radar-contact')||''}catch(e){}note();
+C.oninput=()=>{note();try{localStorage.setItem('radar-contact',C.value.trim())}catch(e){}};
+document.querySelectorAll('[data-job]').forEach(b=>b.onclick=async()=>{const contact=C.value.trim();
+ if(FETCH.includes(b.dataset.job)&&(!contact||!C.checkValidity())){toast(contact?'Contact email looks wrong':'Add a contact email to fetch',1);C.focus();return}
+ const fd=new URLSearchParams({job:b.dataset.job,days:$('days').value||'30',contact});
+ const r=await fetch('/start',{method:'POST',body:fd});if(!r.ok)toast((await r.json().catch(()=>({}))).error||'Could not start',1);poll()});
 poll();setInterval(poll,1000);
 """
 
@@ -432,11 +445,13 @@ def view_run():
     cards = "".join('<div class="step" data-script="%s" style="--d:%dms"><div class="hd"><span class="tile">%s</span><h2>%s</h2><span class="n">%d</span></div>'
                     '<p>%s</p><button class="btn" data-job="%s">%s Run</button></div>'
                     % (sc, i * 60, svg(ic, 20), t, i + 1, d, j, svg("play")) for i, (sc, ic, t, d, j) in enumerate(steps))
-    body = ('<div class="row"><div class="field" style="width:140px"><label for="days">Days</label><input id="days" type="number" min="1" max="365" value="30"></div>'
+    body = ('<div class="stack"><div class="row"><div class="field" style="width:140px"><label for="days">Days</label><input id="days" type="number" min="1" max="365" value="30"></div>'
+            '<div class="field" style="width:280px"><label for="contact">Contact email</label><input id="contact" type="email" autocomplete="email" placeholder="you@company.com"></div>'
             '<span class="sp"></span><span class="state" id="state"></span><button class="btn pri" data-job="all_fast">%s Run all</button></div>'
+            '<div class="note" id="cnote">%sFetch needs a contact email. The SEC asks for one on downloads; it stays in this browser.</div></div>'
             '<div class="steps">%s</div><div class="card"><details><summary>%s Log</summary><pre class="log" id="log" role="log" aria-live="polite">Nothing run yet.</pre></details></div>'
-            % (svg("bolt"), cards, svg("down")))
-    return page("Run", "run", body, RUN_JS, None, '<span class="prog" id="prog"><i></i></span>', "play")
+            % (svg("bolt"), svg("info", 14), cards, svg("down")))
+    return page("Run", "run", body, RUN_JS, {"fetchJobs": FETCH_JOBS}, '<span class="prog" id="prog"><i></i></span>', "play")
 
 
 def view_settings(saved=False):
@@ -489,15 +504,26 @@ class H(BaseHTTPRequestHandler):
             self.send(b"not found", 404, "text/plain")
 
     def do_POST(self):
+        # Any page the person visits could post here; browsers always send Origin on cross-site POSTs.
+        port = self.server.server_address[1]
+        if self.headers.get("Origin") not in (None, "http://127.0.0.1:%d" % port, "http://localhost:%d" % port):
+            self.send(b"cross-origin request refused", 403, "text/plain")
+            return
         n = int(self.headers.get("Content-Length") or 0)
-        f = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode()).items()}
+        f = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode(), keep_blank_values=True).items()}
         p = urlparse(self.path).path
         if p == "/start":
             days = f.get("days", "30") if f.get("days", "30").isdigit() else "30"
-            fetch, fast, web = ["fetch_new_rias.py", "--days", days], ["rank_and_draft.py", "--no-web"], ["rank_and_draft.py"]
+            contact = f.get("contact", "").strip()
+            if f.get("job") in FETCH_JOBS and not EMAIL.fullmatch(contact):
+                self.send(jdump({"error": "Add a valid contact email to fetch" if contact else "Add a contact email to fetch"}).encode(),
+                          400, "application/json")
+                return
+            fetch = ["fetch_new_rias.py", "--days", days, "--contact=" + contact]   # "=" so a leading "-" can't read as a flag
+            fast, web = ["rank_and_draft.py", "--no-web"], ["rank_and_draft.py"]
             cmds = {"fetch": [fetch], "rank_fast": [fast], "rank_web": [web], "all_fast": [fetch, fast]}.get(f.get("job"))
             ok = bool(cmds) and run_job(f["job"], cmds)
-            self.send(b"{}", 200 if ok else 409, "application/json")
+            self.send(jdump({} if ok else {"error": "Already running" if cmds else "Unknown job"}).encode(), 200 if ok else 409, "application/json")
         elif p == "/save":
             rs, hit = read_csv("05_ranked_with_drafts.csv"), False
             for r in rs:
@@ -506,13 +532,16 @@ class H(BaseHTTPRequestHandler):
                     for k, col in (("subject", "draft_subject"), ("body", "draft_body"), ("email", "email"),
                                    ("email_source", "email_source"), ("status", "status")):
                         if k in f:
+                            # rank_and_draft keeps an edited draft on re-runs. Forms send textarea newlines as \r\n.
+                            if col.startswith("draft_") and f[k].replace("\r\n", "\n") != r.get(col, "").replace("\r\n", "\n"):
+                                r["draft_edited"] = "True"
                             r[col] = f[k]
             if hit:
                 save_rows(rs)
             self.send(b"{}", 200 if hit else 404, "application/json")
         elif p == "/settings":
             c = json.load(open(CFG))
-            c["sender_name"] = f.get("sender_name", c["sender_name"]).strip()
+            c["sender_name"] = f.get("sender_name", "").strip() or c["sender_name"]   # drafts are signed, so never blank
             c["pravar_one_liner"] = f.get("pravar_one_liner", "").strip()
             c["preferred_custodians"] = [x.strip() for x in f.get("custodians", "").split(",") if x.strip()]
             try:

@@ -3,7 +3,7 @@
 
     python fetch_new_rias.py --contact you@yourcompany.com --days 30
 
-Standard library only. Files are downloaded once into data/raw and reused.
+Standard library only. Feeds are kept in data/raw; a feed is downloaded again only when the SEC has a newer file.
 """
 import argparse
 import csv
@@ -39,9 +39,12 @@ PEOPLE_FIELDS = ["founder_name", "founder_designations", "people", "prior_firm",
 
 
 # ----------------------------------------------------------------------------- download
+def user_agent(contact):
+    return "pravar-new-ria-radar (%s)" % contact if contact else "pravar-new-ria-radar"
+
+
 def http_get(url, dest, contact):
-    ua = "pravar-new-ria-radar (%s)" % contact if contact else "pravar-new-ria-radar"
-    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent(contact)})
     with urllib.request.urlopen(req, timeout=120) as r, open(dest + ".part", "wb") as f:
         while True:
             chunk = r.read(1 << 20)
@@ -51,28 +54,47 @@ def http_get(url, dest, contact):
     os.replace(dest + ".part", dest)
 
 
-def ensure_files(raw_dir, contact):
-    """Return dict sec/state/indvl -> local path, downloading whatever is missing."""
-    os.makedirs(raw_dir, exist_ok=True)
+FEEDS = (("sec", "IA_FIRM_SEC_Feed"), ("state", "IA_FIRM_STATE_Feed"), ("indvl", "IA_INDVL_Feed"))
+
+
+def name_date(fn):
+    """Feed names end in _MM_DD_YYYY, so plain string order breaks at the new year."""
+    m = re.search(r"_(\d\d)_(\d\d)_(\d{4})\.", fn)
+    return (m.group(3), m.group(1), m.group(2), fn) if m else ("", "", "", fn)
+
+
+def newest(names):
+    """feed key -> newest file name among `names`."""
     found = {}
-    for fn in os.listdir(raw_dir):
-        for key, tag in (("sec", "IA_FIRM_SEC_Feed"), ("state", "IA_FIRM_STATE_Feed"), ("indvl", "IA_INDVL_Feed")):
+    for fn in names:
+        for key, tag in FEEDS:
             if fn.startswith(tag) and not fn.endswith(".part"):
-                if key not in found or fn > os.path.basename(found[key]):
-                    found[key] = os.path.join(raw_dir, fn)
-    if len(found) == 3:
-        return found
-    req = urllib.request.Request(MANIFEST, headers={"User-Agent": "pravar-new-ria-radar (%s)" % contact})
-    manifest = json.load(urllib.request.urlopen(req, timeout=60))
-    for f in manifest["files"]:
-        name = f["name"]
-        for key, tag in (("sec", "IA_FIRM_SEC_Feed"), ("state", "IA_FIRM_STATE_Feed"), ("indvl", "IA_INDVL_Feed")):
-            if name.startswith(tag) and key not in found:
-                dest = os.path.join(raw_dir, name)
-                print("downloading %s (%s)" % (name, f.get("size")), file=sys.stderr)
-                http_get(BASE + "/" + name, dest, contact)
-                found[key] = dest
+                if key not in found or name_date(fn) > name_date(found[key]):
+                    found[key] = fn
     return found
+
+
+def ensure_files(raw_dir, contact):
+    """Return dict sec/state/indvl -> local path, downloading any feed the manifest has a newer file for.
+    If the manifest can't be reached, the newest local files are used."""
+    os.makedirs(raw_dir, exist_ok=True)
+    local = newest(os.listdir(raw_dir))
+    try:
+        req = urllib.request.Request(MANIFEST, headers={"User-Agent": user_agent(contact)})
+        files = json.load(urllib.request.urlopen(req, timeout=60))["files"]
+    except Exception as e:
+        if len(local) < len(FEEDS):
+            raise
+        print("warning: SEC manifest unreachable (%s); using local files %s" % (e, ", ".join(sorted(local.values()))),
+              file=sys.stderr)
+        files = []
+    sizes = {f["name"]: f.get("size") for f in files}
+    for key, name in newest(sizes).items():
+        if key not in local or name_date(name) > name_date(local[key]):
+            print("downloading %s (%s)" % (name, sizes[name]), file=sys.stderr)
+            http_get(BASE + "/" + name, os.path.join(raw_dir, name), contact)
+            local[key] = name
+    return {k: os.path.join(raw_dir, v) for k, v in local.items()}
 
 
 # ----------------------------------------------------------------------------- parsing
@@ -315,6 +337,8 @@ def main(argv=None):
     ap.add_argument("--only-unseen", action="store_true", help="skip firms listed by an earlier run")
     ap.add_argument("--skip-people", action="store_true", help="skip the 1 GB representatives file")
     a = ap.parse_args(argv)
+    if not a.contact:
+        print("warning: no --contact; the SEC asks automated downloads to name a contact email", file=sys.stderr)
 
     files = ensure_files(a.raw_dir, a.contact)
     os.makedirs(a.out_dir, exist_ok=True)

@@ -1,7 +1,9 @@
-import io, json, os, tempfile, unittest, xml.etree.ElementTree as ET
+import io, json, os, shutil, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET
+from unittest import mock
 from datetime import date, timedelta
 import fetch_new_rias as F
 import rank_and_draft as R
+import app as A
 
 SEC = """<Firm><Info FirmCrdNb="9" BusNm="NEW CO" LegalNm="NEW CO LLC"/><MainAddr City="AUSTIN" State="TX" PhNb="1"/>
 <Rgstn FirmType="Registered" St="APPROVED" Dt="2026-12-10"/><FormInfo><Part1A>
@@ -41,6 +43,32 @@ class Fetch(unittest.TestCase):
         self.assertTrue(F.summarize_people([p], "2026-12-10")["breakaway"])
         p["prevs"] = [("MERRILL LYNCH, PIERCE", date(2020, 9, 1))]
         self.assertFalse(F.summarize_people([p], "2026-12-10")["breakaway"])
+
+
+class Download(unittest.TestCase):
+    old = ["IA_FIRM_SEC_Feed_12_22_2026.xml.gz", "IA_FIRM_STATE_Feed_12_22_2026.xml.gz", "IA_INDVL_Feed_12_22_2026.xml.zip"]
+
+    def run_ensure(self, manifest):
+        d = tempfile.mkdtemp()
+        for n in self.old:
+            open(os.path.join(d, n), "w").close()
+        got = []
+        net = (lambda *a, **k: io.BytesIO(json.dumps({"files": manifest}).encode())) if manifest is not None else mock.Mock(side_effect=OSError("offline"))
+        with mock.patch.object(F.urllib.request, "urlopen", net), mock.patch.object(F, "http_get", lambda url, dest, c: got.append(os.path.basename(dest))), \
+                mock.patch("sys.stderr", io.StringIO()) as err:
+            files = F.ensure_files(d, "")
+        return {k: os.path.basename(v) for k, v in files.items()}, got, err.getvalue()
+
+    def test_downloads_only_newer_feeds(self):
+        files, got, _ = self.run_ensure([{"name": "IA_FIRM_SEC_Feed_01_02_2027.xml.gz"}, {"name": "IA_FIRM_STATE_Feed_12_22_2026.xml.gz"},
+                                         {"name": "IA_INDVL_Feed_12_20_2026.xml.zip"}])
+        self.assertEqual(got, ["IA_FIRM_SEC_Feed_01_02_2027.xml.gz"])     # newer across the year end; older/equal kept
+        self.assertEqual(files, {"sec": "IA_FIRM_SEC_Feed_01_02_2027.xml.gz", "state": self.old[1], "indvl": self.old[2]})
+
+    def test_offline_uses_local_files(self):
+        files, got, err = self.run_ensure(None)
+        self.assertEqual((got, sorted(files.values())), ([], sorted(self.old)))
+        self.assertIn("warning", err)
 
 
 class Score(unittest.TestCase):
@@ -103,6 +131,109 @@ class Score(unittest.TestCase):
         s, b = R.draft_template(dict(self.base, name="X CAPITAL LLC", breakaway="True", prior_firm="UBS"), CFG)
         self.assertLess(len(b.split()), 90)
         self.assertIn("X Capital LLC", b)
+
+
+class Rerun(unittest.TestCase):
+    def test_rank_rerun_keeps_manual_work(self):
+        d = tempfile.mkdtemp()
+        cand = [dict(Score.base, crd=c, name="F%s LLC" % c, regulator="SEC", city="", state="TX", phone="", linkedin_url="",
+                     prior_firm="", prior_firm_end="") for c in ("1", "2")]
+        R.write_csv(os.path.join(d, "02_candidates.csv"), cand, list(cand[0]))
+        rank = lambda: R.main(["--out-dir", d, "--no-web"])
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}), mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            rank()
+            p5 = os.path.join(d, "05_ranked_with_drafts.csv")
+            rows = R.read_csv(p5)
+            for r in rows:
+                r.update(email="a@" + r["crd"], email_source="src", status="contacted")
+            rows[0].update(draft_subject="My subject", draft_body="My body", draft_edited="True")
+            R.write_csv(p5, rows, list(rows[0]))
+            rank()
+        new = {r["crd"]: r for r in R.read_csv(p5)}
+        a, b = new[rows[0]["crd"]], new[rows[1]["crd"]]
+        self.assertEqual((a["email"], a["email_source"], a["status"]), ("a@" + a["crd"], "src", "contacted"))
+        self.assertEqual((a["draft_subject"], a["draft_body"]), ("My subject", "My body"))
+        self.assertEqual(b["status"], "contacted")
+        self.assertEqual(b["draft_subject"], rows[1]["draft_subject"])   # unedited draft is regenerated
+
+
+class App(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        shutil.copy(os.path.join(os.path.dirname(__file__), "config.json"), os.path.join(d, "config.json"))
+        for k, v in (("OUT", d), ("CFG", os.path.join(d, "config.json"))):
+            p = mock.patch.object(A, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        self.srv = A.ThreadingHTTPServer(("127.0.0.1", 0), A.H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def post(self, path, data, headers=None):
+        url = "http://127.0.0.1:%d%s" % (self.srv.server_address[1], path)
+        req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), headers=headers or {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read()
+
+    def test_fetch_needs_valid_contact(self):
+        got = []
+        with mock.patch.object(A, "run_job", lambda n, c: got.append(c) or True):
+            for bad in ("", "nope", "a@b.co\r\nX: y", "a b@c.co"):
+                code, body = self.post("/start", {"job": "all_fast", "contact": bad})
+                self.assertEqual(code, 400)
+                self.assertIn("contact email", json.loads(body)["error"])
+            self.assertEqual(self.post("/start", {"job": "rank_fast"})[0], 200)   # scoring needs no contact
+            self.assertEqual(self.post("/start", {"job": "fetch", "contact": "-me@x.co", "days": "7"})[0], 200)
+        self.assertEqual(got, [[["rank_and_draft.py", "--no-web"]], [["fetch_new_rias.py", "--days", "7", "--contact=-me@x.co"]]])
+        self.assertEqual((F.user_agent(""), F.user_agent("me@x.co")), ("pravar-new-ria-radar", "pravar-new-ria-radar (me@x.co)"))
+
+    def wait_job(self):
+        for _ in range(200):
+            with A.lock:
+                if not A.job["running"]:
+                    return dict(A.job)
+            time.sleep(0.02)
+        self.fail("job still running")
+
+    def test_run_job_stops_on_failure(self):
+        self.assertTrue(A.run_job("t", [["-c", "import sys; sys.exit(3)"], ["-c", "print('second')"]]))
+        j = self.wait_job()
+        self.assertEqual(j["error"], "-c failed (exit 3)")
+        self.assertNotIn("second", j["log"])
+        self.assertNotIn("-- finished --", j["log"])
+        self.assertTrue(A.run_job("t", [["-c", "print('ok')"]]))
+        j = self.wait_job()
+        self.assertEqual(j["error"], "")
+        self.assertIn("-- finished --", j["log"])
+
+
+    def test_blank_fields_clear_but_sender_stays(self):
+        R.write_csv(os.path.join(A.OUT, "05_ranked_with_drafts.csv"),
+                    [{"crd": "1", "draft_subject": "S", "draft_body": "B", "email": "a@b.co", "email_source": "x"}], R.OUT_FIELDS)
+        code, _ = self.post("/save", {"crd": "1", "subject": "S", "body": "B", "email": "", "email_source": "", "status": "skip"})
+        r = A.read_csv("05_ranked_with_drafts.csv")[0]
+        self.assertEqual((code, r["email"], r["email_source"], r["status"], r["draft_edited"]), (200, "", "", "skip", ""))
+        self.post("/save", {"crd": "1", "subject": "S", "body": ""})
+        r = A.read_csv("05_ranked_with_drafts.csv")[0]
+        self.assertEqual((r["draft_body"], r["draft_edited"]), ("", "True"))
+        sender = json.load(open(A.CFG))["sender_name"]
+        form = {"sender_name": " ", "pravar_one_liner": "", "custodians": "", "aum_min": "1", "aum_max": "2"}
+        form.update({"w_" + k: "10" for k, _ in A.FACTORS})
+        self.assertEqual(self.post("/settings", form)[0], 200)   # urllib follows the 303
+        c = json.load(open(A.CFG))
+        self.assertEqual((c["sender_name"], c["pravar_one_liner"], c["preferred_custodians"]), (sender, "", []))
+
+
+    def test_cross_origin_post_refused(self):
+        with mock.patch.object(A, "run_job", lambda n, c: True):
+            own = "http://localhost:%d" % self.srv.server_address[1]
+            for origin, code in (("http://evil.example", 403), ("null", 403), (own + "0", 403), (own, 200), (None, 200)):
+                self.assertEqual(self.post("/start", {"job": "rank_fast"}, {"Origin": origin} if origin else {})[0], code, origin)
 
 
 def score_rows(rows):
