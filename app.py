@@ -6,6 +6,7 @@ Standard library only. Binds to localhost, no login.
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -18,6 +19,8 @@ CFG = os.path.join(HERE, "config.json")
 PORT = int(os.environ.get("PORT", 8765))
 job = {"name": "", "running": False, "log": "", "step": "", "error": ""}
 lock = threading.Lock()
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")   # also keeps the User-Agent header clean
+FETCH_JOBS = ("fetch", "all_fast")
 FACTORS = [("firm_age", "Firm age"), ("team_size", "Team size"), ("breakaway", "Breakaway"),
            ("aum_band", "AUM band"), ("custodian", "Custodian"), ("contactable", "Contactable")]
 
@@ -367,7 +370,7 @@ const h0=location.hash.slice(1);if(h0){const i=rows.findIndex(r=>r.crd===h0);if(
 """
 
 RUN_JS = r"""
-let was=false;
+let was=false;const FETCH=window.__DATA__.fetchJobs;
 async function poll(){try{const j=await (await fetch('/api/job')).json();const log=$('log');const stick=log.scrollTop+log.clientHeight>=log.scrollHeight-20;
  log.textContent=j.log||'Nothing run yet.';if(stick)log.scrollTop=log.scrollHeight;
  $('state').innerHTML=j.running?'<i class="dot live"></i>Running':j.error?`<span class="chip warn">${ic('info',14)}${esc(j.error)}</span>`:'<i class="dot off"></i>Idle';
@@ -375,8 +378,13 @@ async function poll(){try{const j=await (await fetch('/api/job')).json();const l
  document.querySelectorAll('[data-job]').forEach(b=>b.disabled=j.running);
  document.querySelectorAll('.step').forEach(s=>s.dataset.on=j.running&&s.dataset.script===j.step);
  if(was&&!j.running)toast(j.error||'Finished',!!j.error);was=j.running}catch(e){}}
-document.querySelectorAll('[data-job]').forEach(b=>b.onclick=async()=>{const fd=new URLSearchParams({job:b.dataset.job,days:$('days').value||'30'});
- const r=await fetch('/start',{method:'POST',body:fd});if(!r.ok)toast('Already running');poll()});
+const C=$('contact'),note=()=>$('cnote').classList.toggle('hide',!!C.value.trim());
+try{C.value=localStorage.getItem('radar-contact')||''}catch(e){}note();
+C.oninput=()=>{note();try{localStorage.setItem('radar-contact',C.value.trim())}catch(e){}};
+document.querySelectorAll('[data-job]').forEach(b=>b.onclick=async()=>{const contact=C.value.trim();
+ if(FETCH.includes(b.dataset.job)&&(!contact||!C.checkValidity())){toast(contact?'Contact email looks wrong':'Add a contact email to fetch',1);C.focus();return}
+ const fd=new URLSearchParams({job:b.dataset.job,days:$('days').value||'30',contact});
+ const r=await fetch('/start',{method:'POST',body:fd});if(!r.ok)toast((await r.json().catch(()=>({}))).error||'Could not start',1);poll()});
 poll();setInterval(poll,1000);
 """
 
@@ -437,11 +445,13 @@ def view_run():
     cards = "".join('<div class="step" data-script="%s" style="--d:%dms"><div class="hd"><span class="tile">%s</span><h2>%s</h2><span class="n">%d</span></div>'
                     '<p>%s</p><button class="btn" data-job="%s">%s Run</button></div>'
                     % (sc, i * 60, svg(ic, 20), t, i + 1, d, j, svg("play")) for i, (sc, ic, t, d, j) in enumerate(steps))
-    body = ('<div class="row"><div class="field" style="width:140px"><label for="days">Days</label><input id="days" type="number" min="1" max="365" value="30"></div>'
+    body = ('<div class="stack"><div class="row"><div class="field" style="width:140px"><label for="days">Days</label><input id="days" type="number" min="1" max="365" value="30"></div>'
+            '<div class="field" style="width:280px"><label for="contact">Contact email</label><input id="contact" type="email" autocomplete="email" placeholder="you@company.com"></div>'
             '<span class="sp"></span><span class="state" id="state"></span><button class="btn pri" data-job="all_fast">%s Run all</button></div>'
+            '<div class="note" id="cnote">%sFetch needs a contact email. The SEC asks for one on downloads; it stays in this browser.</div></div>'
             '<div class="steps">%s</div><div class="card"><details><summary>%s Log</summary><pre class="log" id="log" role="log" aria-live="polite">Nothing run yet.</pre></details></div>'
-            % (svg("bolt"), cards, svg("down")))
-    return page("Run", "run", body, RUN_JS, None, '<span class="prog" id="prog"><i></i></span>', "play")
+            % (svg("bolt"), svg("info", 14), cards, svg("down")))
+    return page("Run", "run", body, RUN_JS, {"fetchJobs": FETCH_JOBS}, '<span class="prog" id="prog"><i></i></span>', "play")
 
 
 def view_settings(saved=False):
@@ -499,10 +509,16 @@ class H(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         if p == "/start":
             days = f.get("days", "30") if f.get("days", "30").isdigit() else "30"
-            fetch, fast, web = ["fetch_new_rias.py", "--days", days], ["rank_and_draft.py", "--no-web"], ["rank_and_draft.py"]
+            contact = f.get("contact", "").strip()
+            if f.get("job") in FETCH_JOBS and not EMAIL.fullmatch(contact):
+                self.send(jdump({"error": "Add a valid contact email to fetch" if contact else "Add a contact email to fetch"}).encode(),
+                          400, "application/json")
+                return
+            fetch = ["fetch_new_rias.py", "--days", days, "--contact=" + contact]   # "=" so a leading "-" can't read as a flag
+            fast, web = ["rank_and_draft.py", "--no-web"], ["rank_and_draft.py"]
             cmds = {"fetch": [fetch], "rank_fast": [fast], "rank_web": [web], "all_fast": [fetch, fast]}.get(f.get("job"))
             ok = bool(cmds) and run_job(f["job"], cmds)
-            self.send(b"{}", 200 if ok else 409, "application/json")
+            self.send(jdump({} if ok else {"error": "Already running" if cmds else "Unknown job"}).encode(), 200 if ok else 409, "application/json")
         elif p == "/save":
             rs, hit = read_csv("05_ranked_with_drafts.csv"), False
             for r in rs:

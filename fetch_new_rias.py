@@ -39,9 +39,12 @@ PEOPLE_FIELDS = ["founder_name", "founder_designations", "people", "prior_firm",
 
 
 # ----------------------------------------------------------------------------- download
+def user_agent(contact):
+    return "pravar-new-ria-radar (%s)" % contact if contact else "pravar-new-ria-radar"
+
+
 def http_get(url, dest, contact):
-    ua = "pravar-new-ria-radar (%s)" % contact if contact else "pravar-new-ria-radar"
-    req = urllib.request.Request(url, headers={"User-Agent": ua})
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent(contact)})
     with urllib.request.urlopen(req, timeout=120) as r, open(dest + ".part", "wb") as f:
         while True:
             chunk = r.read(1 << 20)
@@ -77,7 +80,7 @@ def ensure_files(raw_dir, contact):
     os.makedirs(raw_dir, exist_ok=True)
     local = newest(os.listdir(raw_dir))
     try:
-        req = urllib.request.Request(MANIFEST, headers={"User-Agent": "pravar-new-ria-radar (%s)" % contact})
+        req = urllib.request.Request(MANIFEST, headers={"User-Agent": user_agent(contact)})
         files = json.load(urllib.request.urlopen(req, timeout=60))["files"]
     except Exception as e:
         if len(local) < len(FEEDS):
@@ -334,6 +337,8 @@ def main(argv=None):
     ap.add_argument("--only-unseen", action="store_true", help="skip firms listed by an earlier run")
     ap.add_argument("--skip-people", action="store_true", help="skip the 1 GB representatives file")
     a = ap.parse_args(argv)
+    if not a.contact:
+        print("warning: no --contact; the SEC asks automated downloads to name a contact email", file=sys.stderr)
 
     files = ensure_files(a.raw_dir, a.contact)
     os.makedirs(a.out_dir, exist_ok=True)

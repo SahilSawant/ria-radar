@@ -1,4 +1,4 @@
-import io, json, os, tempfile, time, unittest, xml.etree.ElementTree as ET
+import io, json, os, shutil, tempfile, threading, time, unittest, urllib.error, urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from unittest import mock
 from datetime import date, timedelta
 import fetch_new_rias as F
@@ -136,6 +136,39 @@ class Rerun(unittest.TestCase):
 
 
 class App(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.mkdtemp()
+        shutil.copy(os.path.join(os.path.dirname(__file__), "config.json"), os.path.join(d, "config.json"))
+        for k, v in (("OUT", d), ("CFG", os.path.join(d, "config.json"))):
+            p = mock.patch.object(A, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        self.srv = A.ThreadingHTTPServer(("127.0.0.1", 0), A.H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+
+    def post(self, path, data, headers=None):
+        url = "http://127.0.0.1:%d%s" % (self.srv.server_address[1], path)
+        req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(), headers=headers or {})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_fetch_needs_valid_contact(self):
+        got = []
+        with mock.patch.object(A, "run_job", lambda n, c: got.append(c) or True):
+            for bad in ("", "nope", "a@b.co\r\nX: y", "a b@c.co"):
+                code, body = self.post("/start", {"job": "all_fast", "contact": bad})
+                self.assertEqual(code, 400)
+                self.assertIn("contact email", json.loads(body)["error"])
+            self.assertEqual(self.post("/start", {"job": "rank_fast"})[0], 200)   # scoring needs no contact
+            self.assertEqual(self.post("/start", {"job": "fetch", "contact": "-me@x.co", "days": "7"})[0], 200)
+        self.assertEqual(got, [[["rank_and_draft.py", "--no-web"]], [["fetch_new_rias.py", "--days", "7", "--contact=-me@x.co"]]])
+        self.assertEqual((F.user_agent(""), F.user_agent("me@x.co")), ("pravar-new-ria-radar", "pravar-new-ria-radar (me@x.co)"))
+
     def wait_job(self):
         for _ in range(200):
             with A.lock:
