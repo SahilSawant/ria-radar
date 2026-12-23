@@ -374,7 +374,7 @@ def carry_over(rows, prev):
 
 # ----------------------------------------------------------------------------- output
 OUT_FIELDS = ["rank", "name", "crd", "city", "state", "reg_date", "regulator", "employees", "aum", "founder_name",
-              "linkedin_search", "phone", "website", "email", "email_source", "email_kind", "custodian", "score", "why_they_fit",
+              "linkedin_search", "phone", "website", "socials", "email", "email_source", "email_kind", "custodian", "score", "why_they_fit",
               "draft_subject", "draft_body", "breakaway", "prior_firm", "maybe_not_new", "score_parts", "niche",
               "status", "draft_edited"]
 

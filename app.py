@@ -336,13 +336,14 @@ function render(first){const v=view();
   :`<div class="empty">${ic('search',24)}<p>No firms match</p></div>`;
  fillMeters($('rows'))}
 function parts(r){let p={};try{p=JSON.parse(r.score_parts||'{}')}catch(e){}return p}
-function open_(i){sel=i;history.replaceState(null,'','#'+rows[i].crd);const r=rows[i],loc=[r.city,r.state].filter(Boolean).join(', '),p=parts(r),w=D.weights,site=safeUrl(r.website),li=safeUrl(r.linkedin_search);
+function open_(i){sel=i;history.replaceState(null,'','#'+rows[i].crd);const r=rows[i],loc=[r.city,r.state].filter(Boolean).join(', '),p=parts(r),w=D.weights,site=safeUrl(r.website),li=safeUrl(r.linkedin_search),so=(r.socials||'').split('; ').map(x=>{const k=x.indexOf(': ');return [x.slice(0,k),safeUrl(x.slice(k+2))]}).filter(x=>x[0]&&x[1]);
  const fact=(n,v)=>`<div class="fact${v?'':' mut'}" title="${n}">${ic(n==='user'?'user':n)}<span>${esc(v||'—')}</span></div>`;
  $('dlg').innerHTML=`<div class="dh"><div style="min-width:0;flex:1"><h2>${esc(r.name)}</h2>
   <div class="chips">${r.breakaway==='True'?`<span class="chip ok">Breakaway · ${esc(r.prior_firm||'large BD')}</span>`:''}<span class="chip">${esc((r.regulator||'').replace(/^STATE[-:]/,''))}</span>${r.maybe_not_new==='True'?`<span class="chip warn">Older</span>`:''}</div></div>
   <div class="fig big" title="Fit score"><span id="bign">0</span><small>Rank ${esc(r.rank)}</small></div><button class="btn ghost ico" id="x" aria-label="Close">${ic('x')}</button></div>
  <div class="facts">${fact('user',r.founder_name)}${fact('phone',r.phone)}${fact('pin',loc)}${fact('cal',r.reg_date)}${fact('people',r.employees?r.employees+' staff':'')}${fact('coin',+r.aum>0?'$'+(+r.aum).toLocaleString():'')}</div>
- <div class="row" style="margin-top:8px">${site?`<a class="btn sm" href="${esc(site)}" target=_blank rel=noopener>${ic('globe')}Website</a>`:''}${li?`<a class="btn sm" href="${esc(li)}" target=_blank rel=noopener>${ic('link')}LinkedIn</a>`:''}</div>
+ <div class="row" style="margin-top:8px">${site?`<a class="btn sm" href="${esc(site)}" target=_blank rel=noopener>${ic('globe')}Website</a>`:''}${li?`<a class="btn sm" href="${esc(li)}" target=_blank rel=noopener>${ic('link')}LinkedIn</a>`:''}${so.length?`<button type="button" class="btn sm" id="soc" aria-expanded="false" aria-controls="socl">${ic('people')}Socials (${so.length})</button>`:''}</div>
+ ${so.length?`<div class="facts hide" id="socl" style="margin-top:8px">${so.map(([n,u])=>`<a class="fact" href="${esc(u)}" target=_blank rel=noopener title="${esc(u)}">${ic('link')}<span>${esc(n)} · ${esc(u.replace(/^https?:\/\/(www\.)?/i,''))}</span></a>`).join('')}</div>`:''}
  ${Object.keys(p).length?'<div class="parts">'+FACT.map(([k,n])=>p[k]==null?'':`<div class="part">${n}<span class="meter"><i data-w="${Math.round(100*p[k]/(w[k]||1))}"></i></span><em>${p[k]}/${w[k]}</em></div>`).join('')+'</div>':''}
  <form id="df" class="stack" style="margin-top:24px"><div class="field"><label for="su">Subject</label><input id="su" name="subject" value="${esc(r.draft_subject)}"></div>
  <div class="field"><label for="bo">Email</label><textarea id="bo" name="body" placeholder="${r.draft_body?'':'No draft outside the top '+D.draftN}">${esc(r.draft_body)}</textarea></div>
@@ -352,6 +353,7 @@ function open_(i){sel=i;history.replaceState(null,'','#'+rows[i].crd);const r=ro
  <div class="note">${ic('info',14)}Verify facts. Add postal address and opt-out before sending.</div>
  <div class="foot2"><button type="button" class="btn ghost" id="copy">${ic('copy')}Copy</button><span class="sp"></span><button class="btn pri">${ic('check')}Save</button></div></form>`;
  $('st').value=r.status||'new';$('x').onclick=close_;
+ if(so.length)$('soc').onclick=()=>{const o=$('socl').classList.toggle('hide');$('soc').setAttribute('aria-expanded',!o)};
  $('df').onsubmit=async e=>{e.preventDefault();const fd=new URLSearchParams(new FormData($('df')));fd.set('crd',r.crd);
   const res=await fetch('/save',{method:'POST',body:fd});if(res.ok){for(const [k,v] of fd)r[k]=v;r.draft_subject=fd.get('subject');r.draft_body=fd.get('body');tabs();render();toast('Saved')}else toast('Save failed')};
  $('fe').onclick=async()=>{const b=$('fe');b.disabled=true;try{const j=await (await fetch('/find_email',{method:'POST',body:new URLSearchParams({crd:r.crd})})).json();

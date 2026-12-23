@@ -6,7 +6,7 @@ Turns public SEC adviser data into a ranked list of newly registered small RIAs,
 
 | Source | Used for | How we get it |
 |---|---|---|
-| SEC adviser feed (`IA_FIRM_SEC_Feed_*.xml.gz`) | SEC-registered firms: registration date, staff, AUM, phone, city/state, websites, services offered (Form ADV Item 5.G) | Daily file on the [IAPD compilation page](https://adviserinfo.sec.gov/compilation); file names come from the feed manifest |
+| SEC adviser feed (`IA_FIRM_SEC_Feed_*.xml.gz`) | SEC-registered firms: registration date, staff, AUM, phone, city/state, websites and social profiles the firm filed (kept in `socials` as `Platform: url; ...`, shown behind a Socials button in the UI), services offered (Form ADV Item 5.G) | Daily file on the [IAPD compilation page](https://adviserinfo.sec.gov/compilation); file names come from the feed manifest |
 | State adviser feed (`IA_FIRM_STATE_Feed_*.xml.gz`) | State-registered firms (usually under about $100M AUM), with an approval date per state | Same page |
 | Representatives feed (`IA_INDVL_Feed_*.xml.zip`, ~1 GB unzipped) | Named people per firm (matched by CRD number), their designations and past firms with end dates | Same page |
 | Firm websites | Custodian, who the firm serves, founder names (best effort) | Home and about pages, 5 s timeout, only for the top 60 firms |
