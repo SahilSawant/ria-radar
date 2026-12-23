@@ -1,4 +1,5 @@
-import io, os, tempfile, unittest, xml.etree.ElementTree as ET
+import io, json, os, tempfile, unittest, xml.etree.ElementTree as ET
+from unittest import mock
 from datetime import date, timedelta
 import fetch_new_rias as F
 import rank_and_draft as R
@@ -41,6 +42,32 @@ class Fetch(unittest.TestCase):
         self.assertTrue(F.summarize_people([p], "2026-12-10")["breakaway"])
         p["prevs"] = [("MERRILL LYNCH, PIERCE", date(2020, 9, 1))]
         self.assertFalse(F.summarize_people([p], "2026-12-10")["breakaway"])
+
+
+class Download(unittest.TestCase):
+    old = ["IA_FIRM_SEC_Feed_12_22_2026.xml.gz", "IA_FIRM_STATE_Feed_12_22_2026.xml.gz", "IA_INDVL_Feed_12_22_2026.xml.zip"]
+
+    def run_ensure(self, manifest):
+        d = tempfile.mkdtemp()
+        for n in self.old:
+            open(os.path.join(d, n), "w").close()
+        got = []
+        net = (lambda *a, **k: io.BytesIO(json.dumps({"files": manifest}).encode())) if manifest is not None else mock.Mock(side_effect=OSError("offline"))
+        with mock.patch.object(F.urllib.request, "urlopen", net), mock.patch.object(F, "http_get", lambda url, dest, c: got.append(os.path.basename(dest))), \
+                mock.patch("sys.stderr", io.StringIO()) as err:
+            files = F.ensure_files(d, "")
+        return {k: os.path.basename(v) for k, v in files.items()}, got, err.getvalue()
+
+    def test_downloads_only_newer_feeds(self):
+        files, got, _ = self.run_ensure([{"name": "IA_FIRM_SEC_Feed_01_02_2027.xml.gz"}, {"name": "IA_FIRM_STATE_Feed_12_22_2026.xml.gz"},
+                                         {"name": "IA_INDVL_Feed_12_20_2026.xml.zip"}])
+        self.assertEqual(got, ["IA_FIRM_SEC_Feed_01_02_2027.xml.gz"])     # newer across the year end; older/equal kept
+        self.assertEqual(files, {"sec": "IA_FIRM_SEC_Feed_01_02_2027.xml.gz", "state": self.old[1], "indvl": self.old[2]})
+
+    def test_offline_uses_local_files(self):
+        files, got, err = self.run_ensure(None)
+        self.assertEqual((got, sorted(files.values())), ([], sorted(self.old)))
+        self.assertIn("warning", err)
 
 
 class Score(unittest.TestCase):

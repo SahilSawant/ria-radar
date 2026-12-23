@@ -19,7 +19,7 @@ The feeds have **no email field**. Email is a manual step (see Limits).
 Each step writes a CSV to `data/out/`, so you can stop or demo from any step.
 
 1. **Ingest** (`fetch_new_rias.py`) -> `01_raw.csv`
-   Downloads the three feeds once and reuses them. Keeps firms first registered within `--days` of the feed date: SEC firms with status approved, state firms by earliest state approval. If a CRD is in both files, the SEC row wins. Firms whose CRD number is far below the rest of the window are marked `maybe_not_new` (likely an older firm that changed regulator).
+   Keeps the three feeds in `data/raw` and downloads a feed again only when the manifest lists a newer file. If the manifest can't be reached, it warns and uses the newest local files. Keeps firms first registered within `--days` of the feed date: SEC firms with status approved, state firms by earliest state approval. If a CRD is in both files, the SEC row wins. Firms whose CRD number is far below the rest of the window are marked `maybe_not_new` (likely an older firm that changed regulator).
 2. **Filter** -> `02_candidates.csv`
    Keeps 1-5 total employees and firms that offer financial planning or portfolio management for individuals. AUM is not filtered, since most new firms report none. Then adds people: for each candidate, the current employees from the representatives feed. The founder is the person who left a large broker-dealer (Wells Fargo, Merrill, Morgan Stanley, UBS, J.P. Morgan, Edward Jones and similar) within a year before the firm registered, otherwise the earliest-registered person. That sets the `breakaway` flag.
 3. **Enrich** (`rank_and_draft.py`) -> `03_enriched.csv`
